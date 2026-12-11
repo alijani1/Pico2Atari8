@@ -782,9 +782,27 @@ static inline __attribute__((always_inline)) void hdmi_picture_line(int r, uint3
     }
 }
 
+/* The line interrupt's health (a8_display_hdmi_health): a frame that starts
+ * before the last one ended is the driver's restart_stream (the interrupt
+ * came a line too late; the display loses sync for a moment); the gap
+ * between two lines in a row shows how late it came. */
+static volatile uint32_t hdmi_restarts = 0, hdmi_gap_max = 0;
+static uint32_t hdmi_prev_line = 0, hdmi_prev_us = 0;
+
 /* One output line (the driver's interrupt, core 1). */
 static void __not_in_flash_func(hdmi_line)(uint32_t v_scanline, uint32_t active_line, uint32_t *dst) {
     (void)v_scanline;
+    {
+        const uint32_t now = time_us_32();
+        if (active_line == 0) {
+            if (hdmi_prev_line + 1 != (uint32_t)out_lines) hdmi_restarts++;
+        } else if (active_line == hdmi_prev_line + 1) {
+            const uint32_t g = now - hdmi_prev_us;
+            if (g > hdmi_gap_max) hdmi_gap_max = g;
+        }
+        hdmi_prev_line = active_line;
+        hdmi_prev_us = now;
+    }
     const int words = out_words, pad = (words - SCR_W) / 2;
     const int r = ((int)active_line - (out_lines - 2 * SCR_H) / 2) >> 1;
     const uint32_t black = hdmi_pal[HDMI_BLACK];        /* index 0: black in both palettes */
@@ -1254,6 +1272,12 @@ uint32_t a8_display_hdmi_audio_gaps(void) { return hstx_di_queue_silence_count; 
 /* The serial monitor's V key: the next video mode (core 1 switches). */
 void a8_display_next_hdmi_mode(void) {
     hdmi_vmode_wanted = (hdmi_vmode + 1) % HDMI_NMODES;
+}
+
+void a8_display_hdmi_health(uint32_t *restarts, uint32_t *gap_max_us) {
+    *restarts = hdmi_restarts;
+    *gap_max_us = hdmi_gap_max;
+    hdmi_gap_max = 0;
 }
 
 /* Settings > Screen mode (a8_settings.cpp). */

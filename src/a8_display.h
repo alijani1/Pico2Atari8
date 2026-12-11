@@ -22,6 +22,10 @@ uint32_t a8_display_push_us(uint32_t *avg_rows);
 #ifdef A8_HDMI
 /* HDMI set-up line on the serial monitor (at start). */
 void a8_display_report(void);
+/* Stream restarts seen (a frame that began before the last one ended: the
+ * line interrupt came too late, the display re-syncs) since start, and the
+ * longest time between two lines (us) since the last call. */
+void a8_display_hdmi_health(uint32_t *restarts, uint32_t *gap_max_us);
 #ifdef A8_HDMI_AUDIO
 /* Sound over HDMI on / off (restarts the output); false if the mode has
  * no room for it. On: whether it is; gaps: silence packets the driver had

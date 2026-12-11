@@ -446,18 +446,43 @@ void loop1() {
         last = now;
         uint32_t shown, skipped;
         a8_display_stats(&shown, &skipped);
-        if (a8_fault_pc)
-            Serial.printf("[hb] CRASH on core 0: pc %08lx lr %08lx cfsr %08lx%c",
-                          (unsigned long)a8_fault_pc, (unsigned long)a8_fault_lr,
-                          (unsigned long)a8_fault_cfsr, 10);
-        Serial.printf("[hb] %s: frames %lu, 6502 PC %04x, shown %lu, stack %lu\n",
-                      (const char *)a8_stage, (unsigned long)g_frames, CPU_regPC,
-                      (unsigned long)shown, (unsigned long)emu_stack_used());
+        /* No Serial.printf here: a line over 63 characters makes it take
+         * heap (new[]), and arduino-pico's malloc / free run from flash with
+         * interrupts off - on this core, the HDMI line interrupt's: with the
+         * emulator on core 0 missing the XIP cache that held the interrupt
+         * off long enough to restart the stream once in a while, a moment's
+         * loss of sync in games only (Duo XL bench 2026-12-11). snprintf into
+         * the stack, then write. */
+        char line[160];
+        int n;
+        if (a8_fault_pc) {
+            n = snprintf(line, sizeof(line), "[hb] CRASH on core 0: pc %08lx lr %08lx cfsr %08lx\n",
+                         (unsigned long)a8_fault_pc, (unsigned long)a8_fault_lr,
+                         (unsigned long)a8_fault_cfsr);
+            if (n > 0) Serial.write((const uint8_t *)line, (size_t)n < sizeof(line) ? (size_t)n : sizeof(line) - 1);
+        }
+#ifdef A8_HDMI
+        uint32_t restarts, gap;
+        a8_display_hdmi_health(&restarts, &gap);
+        n = snprintf(line, sizeof(line), "[hb] %s: frames %lu, 6502 PC %04x, shown %lu, stack %lu, "
+                     "HDMI restarts %lu, line gap max %lu us\n",
+                     (const char *)a8_stage, (unsigned long)g_frames, CPU_regPC, (unsigned long)shown,
+                     (unsigned long)emu_stack_used(), (unsigned long)restarts, (unsigned long)gap);
+#else
+        n = snprintf(line, sizeof(line), "[hb] %s: frames %lu, 6502 PC %04x, shown %lu, stack %lu\n",
+                     (const char *)a8_stage, (unsigned long)g_frames, CPU_regPC,
+                     (unsigned long)shown, (unsigned long)emu_stack_used());
+#endif
+        if (n > 0) Serial.write((const uint8_t *)line, (size_t)n < sizeof(line) ? (size_t)n : sizeof(line) - 1);
 #if defined(PICO_XL) && XL_DEBUG_UART
-        static uint32_t hb_n = 0;
-        if (++hb_n % 5 == 0 || a8_fault_pc)      /* (every 5 s on the UART; a crash at once) */
-            xl_dbg("[hb] %s: frames %lu, pc %04x, fault %08lx\r\n", (const char *)a8_stage,
-                   (unsigned long)g_frames, CPU_regPC, (unsigned long)a8_fault_pc);
+        static uint32_t hb_n = 0, gap5 = 0;
+        if (gap > gap5) gap5 = gap;              /* (the longest of the 5 s) */
+        if (++hb_n % 5 == 0 || a8_fault_pc) {    /* (every 5 s on the UART; a crash at once) */
+            xl_dbg("[hb] %s: frames %lu, pc %04x, fault %08lx, HDMI restarts %lu, gap max %lu us\r\n",
+                   (const char *)a8_stage, (unsigned long)g_frames, CPU_regPC,
+                   (unsigned long)a8_fault_pc, (unsigned long)restarts, (unsigned long)gap5);
+            gap5 = 0;
+        }
 #endif
     }
 }
