@@ -1311,9 +1311,61 @@ void a8_display_report(void) {
                   (unsigned long)clock_get_hz(clk_sys), funcs, (int)hdmi_game, (int)hdmi_mode, 10);
 }
 
+#if defined(A8_LCD_MIRROR) && defined(XL_HDMI_TEST) && XL_HDMI_TEST
+/* TODO: Duo XL bring-up test build only (-DXL_HDMI_TEST=1, with
+ * -DXL_DEBUG_UART=1): HDMI loses sync every few seconds in games, never in
+ * the list. During a game this steps through four set-ups, XL_TEST_PHASE_MS
+ * each, round and round; each start shows its number as a toast (top left)
+ * and logs a line on the debug UART with the stream restarts so far:
+ *   1  as always
+ *   2  no LCD pushes in the game (no SPI1 traffic at all)
+ *   3  LCD pushes with SPI1 at 30 MHz instead of 120
+ *   4  LCD as always, HDMI without sound (no audio data islands; HDMI
+ *      restarts at the start and the end of this phase: one re-sync each)
+ * Remove once the cause is known. */
+#ifndef XL_TEST_PHASE_MS
+#define XL_TEST_PHASE_MS 60000
+#endif
+static int xl_test_phase = 0;
+static void xl_test_set(int p) {
+    if (xl_test_phase == 2) spi_set_baudrate(spi1, SPI_FREQUENCY);
+    if (xl_test_phase == 3) hdmi_audio_wanted = true;
+    xl_test_phase = p;
+    if (p == 2) spi_set_baudrate(spi1, 30000000);
+    if (p == 3) hdmi_audio_wanted = false;
+    lcd_redraw = true;
+    char t[2] = { (char)('1' + p), 0 };
+    a8_display_toast(t);
+    static const char *const what[4] = { "as always", "LCD off", "LCD SPI 30 MHz", "HDMI sound off" };
+    xl_dbg("[test] %lu ms: phase %d (%s), HDMI restarts so far %lu, SPI1 %lu Hz\r\n",
+           (unsigned long)millis(), p + 1, what[p], (unsigned long)hdmi_restarts,
+           (unsigned long)spi_get_baudrate(spi1));
+}
+/* Core 1, every loop (not inside an LCD push: SPI1 is idle here). */
+static void xl_test_tick(void) {
+    static uint32_t at = 0;
+    static bool in_game = false;
+    if (!hdmi_game) {
+        if (in_game) { in_game = false; xl_test_set(0); }
+        return;
+    }
+    const uint32_t now = millis();
+    if (!in_game) { in_game = true; at = now; xl_test_set(0); return; }
+    if (now - at < XL_TEST_PHASE_MS) return;
+    at = now;
+    xl_test_set((xl_test_phase + 1) % 4);
+}
+#define XL_TEST_TICK() xl_test_tick()
+#define XL_TEST_LCD_ON() (xl_test_phase != 1)
+#else
+#define XL_TEST_TICK() ((void)0)
+#define XL_TEST_LCD_ON() true
+#endif
+
 /* Core 1, all the time (main.cpp loop1): starts the output when asked, then
  * in a game the overlays once a frame. */
 void a8_display_core1_loop(void) {
+    XL_TEST_TICK();
 #ifdef A8_HDMI_AUDIO
     const bool audio_change = hdmi_started && hdmi_audio_wanted != hdmi_audio_on;
 #else
@@ -1376,7 +1428,7 @@ void a8_display_core1_loop(void) {
 #ifdef A8_LCD_MIRROR
             /* (after the compose: the overlay rows are in frame8; a frame
              * that comes meanwhile is the next one sent) */
-            if (lcd_ready) lcd_push(true);
+            if (lcd_ready && XL_TEST_LCD_ON()) lcd_push(true);
 #endif
         }
     }
