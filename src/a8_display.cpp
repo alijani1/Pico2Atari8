@@ -49,6 +49,9 @@
 #include "a8_osk.h"
 #include "a8_scale.h"
 #include "a8_settings.h"
+#ifdef PICO_XL
+#include "xl_board.h"                                   /* xl_dbg: the debug UART */
+#endif
 
 extern "C" {
 #include "screen.h"
@@ -846,13 +849,19 @@ static union {
  * mode 3 after each write. A second init once 1.2 s have passed: the USB-A
  * ports' 5 V switch-on can reset the panel in the middle of the first one
  * on a weak supply (adapter bring-up 2026-12-11). The backlight is always on
- * (the ESP32-C3's pin, pulled up). */
+ * (the ESP32-C3's pin, pulled up).
+ * Its DMA channel is claimed after HDMI has started (lcd_second_init):
+ * claimed before, it took channel 3, the one HDMI's sound needs, and HDMI
+ * started without sound. Before a reboot a8_display_lcd_quiesce() lets the
+ * transfer in progress finish: a reset in the middle of a byte leaves the
+ * panel's bit counter off by an unknown amount. */
 #ifndef XL_TFT_ROTATION
 #define XL_TFT_ROTATION 1                               /* landscape, as the adapter's */
 #endif
 static uint16_t lcd_pal332[256];                        /* RGB332 -> panel RGB565 (byte-swapped) */
 static volatile bool lcd_ready = false;                 /* started (both inits done) */
 static volatile bool lcd_redraw = true;                 /* send every row next time */
+static volatile bool lcd_busy = false;                  /* core 1 is in lcd_push */
 static uint8_t lcd_line[SCR_W];                         /* a scaled game row */
 static uint32_t lcd_menu_at = 0;
 
@@ -871,7 +880,6 @@ static void lcd_start(void) {
     spi.beginTransaction(SPISettings(SPI_FREQUENCY, MSBFIRST, TFT_SPI_MODE));
     spi.endTransaction();
     lcd_init_panel();
-    if (!tft.initDMA()) Serial.println("[display] LCD initDMA failed");
     for (int i = 0; i < 256; i++) {
         uint32_t r = (i >> 5) & 7, g = (i >> 2) & 7, b = i & 3;
         uint16_t c = (uint16_t)(((r * 31 / 7) << 11) | ((g * 63 / 7) << 5) | (b * 31 / 3));
@@ -886,6 +894,12 @@ static void lcd_start(void) {
 static void lcd_second_init(void) {
     while (millis() < 1200) tight_loop_contents();
     lcd_init_panel();
+    /* (after HDMI: channel 3 stays HDMI's sound's) */
+    const bool dma = tft.initDMA();
+    if (!dma) Serial.println("[display] LCD initDMA failed");
+#ifdef PICO_XL
+    xl_dbg("[display] LCD DMA %s, heap free %d\r\n", dma ? "ok" : "FAILED", rp2040.getFreeHeap());
+#endif
     lcd_redraw = true;
     lcd_ready = true;
     Serial.printf("[display] LCD init again at %lu ms%c", (unsigned long)millis(), 10);
@@ -901,6 +915,9 @@ static uint32_t __not_in_flash_func(lcd_hash_row)(const uint8_t *row) {
 /* Core 1: send the rows that changed. game: the picture (see above), else
  * the canvas. */
 static void __not_in_flash_func(lcd_push)(bool game) {
+    lcd_busy = true;
+    __dmb();
+    if (!lcd_ready) { lcd_busy = false; return; }       /* a reboot is coming (a8_display_lcd_quiesce) */
     uint32_t t0 = time_us_32(), sent = 0;
     const bool full = lcd_redraw;
     lcd_redraw = false;
@@ -952,6 +969,8 @@ static void __not_in_flash_func(lcd_push)(bool game) {
     tft.endWrite();
     push_us_sum += time_us_32() - t0;
     rows_sum += sent;
+    __dmb();
+    lcd_busy = false;
 }
 
 /* Core 1, every loop: the menus' canvas every 20 ms (a game: from the
@@ -963,6 +982,17 @@ static void lcd_menu_poll(void) {
     lcd_menu_at = now;
     lcd_push(false);
 }
+
+/* Core 0, before every reboot (pico_handoff.cpp): no more pushes, the one
+ * in progress finished, its DMA done and SPI1's last bits out, then 10 us. */
+extern "C" void a8_display_lcd_quiesce(void) {
+    lcd_ready = false;
+    __dmb();
+    for (uint32_t t0 = millis(); lcd_busy && millis() - t0 < 200; ) tight_loop_contents();
+    tft.dmaWait();
+    for (uint32_t t0 = millis(); spi_is_busy(spi1) && millis() - t0 < 10; ) tight_loop_contents();
+    busy_wait_us_32(10);
+}
 #endif  /* A8_LCD_MIRROR */
 
 /* Core 0, at boot: the canvas, then core 1 starts the output (the driver's
@@ -970,6 +1000,9 @@ static void lcd_menu_poll(void) {
 void a8_display_init(void) {
     canvas.setColorDepth(8);
     frame8 = (uint8_t *)canvas.createSprite(SCR_W, SCR_H);
+#ifdef PICO_XL
+    xl_dbg("[display] canvas %s, heap free %d\r\n", frame8 ? "ok" : "NO RAM", rp2040.getFreeHeap());
+#endif
     if (!frame8) {
         Serial.println("[display] no RAM for the 320x240 canvas");
         return;
@@ -993,6 +1026,12 @@ void a8_display_init(void) {
                   (unsigned long)(clock_get_hz(clk_sys) / 1000000),
                   (unsigned long)(clock_get_hz(clk_hstx) / 1000000),
                   (unsigned long)(clock_get_hz(clk_peri) / 1000000), 10);
+#ifdef PICO_XL
+    xl_dbg("[display] HDMI %s, mode %d, sound %s, sys %lu MHz, heap free %d\r\n",
+           !hdmi_started ? "NOT STARTED (core 1)" : hdmi_ok ? "running" : "FAILED", hdmi_vmode + 1,
+           hdmi_audio_on ? "on" : "off", (unsigned long)(clock_get_hz(clk_sys) / 1000000),
+           rp2040.getFreeHeap());
+#endif
     a8_display_report();
 #ifdef A8_LCD_MIRROR
     lcd_second_init();

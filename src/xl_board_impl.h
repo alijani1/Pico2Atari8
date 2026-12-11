@@ -8,6 +8,7 @@
 #include "hardware/i2c.h"
 #include "hardware/sync.h"
 #include "hardware/uart.h"
+#include "hardware/watchdog.h"
 #include "hardware/structs/qmi.h"
 #include "hardware/structs/ioqspi.h"
 #include "xl_board.h"
@@ -40,11 +41,29 @@ __attribute__((constructor(110))) static void xl_flash_clock_init(void) { xl_set
  * power-off). Left floating until the LCD starts, a spike on the flex (the
  * USB-A ports' 5 V switching on) counted as an edge. So SCK is an output,
  * high, from before setup() (a8_display.cpp starts SPI1 in mode 3 without
- * letting it drop). */
+ * letting it drop).
+ * Software restarts (a game launch / return, any watchdog reboot - this
+ * image always starts after one, chained by the adapter) don't reset the
+ * panel - its reset is on RUN - but they do reset the GPIOs: SCK drops low
+ * (pull-down) and the line below raises it again = one rising edge, one
+ * stray bit (mode 3 samples on the rising edge). Seven more clocks complete
+ * that byte, with MOSI and DC low: a NOP command. A power-up (or RUN low)
+ * resets the panel with the chip, and it ignores the edge while it comes out
+ * of reset: no extra clocks then. As the adapter's xlHoldLcdClock
+ * (GameAdapterRGBPico a9df6c0, src/main.cpp); a8_display_lcd_quiesce()
+ * leaves no transfer running at a reboot. */
 __attribute__((constructor)) static void xl_hold_lcd_clock(void) {
     gpio_init(TFT_SCLK);
     gpio_put(TFT_SCLK, 1);
     gpio_set_dir(TFT_SCLK, GPIO_OUT);
+    if (watchdog_caused_reboot()) {
+        gpio_init(TFT_MOSI); gpio_put(TFT_MOSI, 0); gpio_set_dir(TFT_MOSI, GPIO_OUT);
+        gpio_init(TFT_DC);   gpio_put(TFT_DC, 0);   gpio_set_dir(TFT_DC, GPIO_OUT);
+        for (int i = 0; i < 7; i++) {
+            gpio_put(TFT_SCLK, 0); busy_wait_us_32(1);
+            gpio_put(TFT_SCLK, 1); busy_wait_us_32(1);
+        }
+    }
 }
 
 /* ---- debug UART ---------------------------------------------------------- */

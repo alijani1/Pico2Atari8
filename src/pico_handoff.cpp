@@ -3,6 +3,15 @@
 #include <hardware/structs/watchdog.h>
 #include "pico_handoff.h"
 
+#ifdef A8_LCD_MIRROR
+/* a8_display.cpp: the LCD's transfer finished before the reset (its CS is
+ * tied low: a reset in the middle of a byte misaligns the panel) */
+extern "C" void a8_display_lcd_quiesce(void);
+#define LCD_QUIESCE() a8_display_lcd_quiesce()
+#else
+#define LCD_QUIESCE() ((void)0)
+#endif
+
 extern "C" int handoff_volume_read(void) {
     uint32_t v = watchdog_hw->scratch[HANDOFF_SCRATCH_VOLUME];
     if ((v & 0xFFFF0000u) != HANDOFF_VOLUME_TAG) return -1;
@@ -41,6 +50,7 @@ extern "C" void handoff_relaunch_arcade(void) {
     Serial.println("[handoff] relaunch arcade");
     watchdog_hw->scratch[HANDOFF_SCRATCH_ARCADE] = HANDOFF_RELAUNCH_MAGIC;
     delay(50);
+    LCD_QUIESCE();
     rp2040.reboot();
 }
 
@@ -48,5 +58,6 @@ extern "C" void handoff_exit_to_cartreader(void) {
     Serial.println("[handoff] exit to CartReader");
     watchdog_hw->scratch[HANDOFF_SCRATCH_ARCADE] = 0;
     delay(50);
+    LCD_QUIESCE();
     rp2040.reboot();
 }
