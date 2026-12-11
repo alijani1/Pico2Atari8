@@ -90,6 +90,34 @@ static volatile bool g_hdmi = false;
 #define A8_SOUND_HDMI 0                  /* 1: sound over HDMI from start-up */
 #endif
 static bool g_hdmi_wanted = A8_SOUND_HDMI;
+
+/* Sound output Auto on a board that can't see a TV (the Duo XL PCB: HDMI's
+ * hot-plug goes to the ESP32-C3 only): the codec as before (headphones if
+ * plugged in, else the speaker) and HDMI too. The codec's I2S paces the
+ * emulator as always; the HDMI ring follows it (push_s16_raw): a sample
+ * twice now and then while it is under half full, one left out while it is
+ * full. Both clocks come from the one crystal, so that is a few samples a
+ * second at most. Headphones / Speaker / Both / HDMI stay as they were. */
+#ifndef A8_SOUND_AUTO_BOTH
+#ifdef PICO_XL
+#define A8_SOUND_AUTO_BOTH 1
+#else
+#define A8_SOUND_AUTO_BOTH 0
+#endif
+#endif
+static volatile bool g_dual = false;                   /* codec + HDMI (Auto, above) */
+static uint32_t g_hstretch_acc = 0;                    /* 16.16: the HDMI copy's extra samples */
+static void dual_update(void) {
+    const bool want = A8_SOUND_AUTO_BOTH && g_started && !g_hdmi && g_output_mode == 0
+                      && a8_display_hdmi_audio();
+    if (want == g_dual) return;
+    if (want) g_hhead = g_htail = 0;
+    g_dual = want;
+    Serial.printf("[audio] sound: %s%c", want ? "codec + HDMI (auto)" : "codec", 10);
+}
+#define DUAL_UPDATE() dual_update()
+#else
+#define DUAL_UPDATE() ((void)0)
 #endif
 
 static void i2s_start(int rate) {
@@ -155,6 +183,7 @@ extern "C" void pico_audio_init(int sample_rate) {
         Serial.printf("[audio] sound: HDMI (44100 Hz)%c", 10);
     }
 #endif
+    DUAL_UPDATE();
 }
 
 /* Flash writes: I2S off (its DMA can't ride out interrupts off, as PWM's),
@@ -260,6 +289,7 @@ extern "C" void pico_audio_set_hdmi(int on_) {
     g_min_queued = 1 << 30;
     g_stretched = 0;
     Serial.printf("[audio] sound: %s%c", g_hdmi ? "HDMI (44100 Hz)" : "Fruit Jam", 10);
+    DUAL_UPDATE();
 }
 extern "C" void pico_audio_toggle_hdmi(void) { pico_audio_set_hdmi(!g_hdmi); }
 #endif
@@ -281,6 +311,21 @@ static size_t __not_in_flash_func(push_s16_raw)(const void *data, size_t bytes) 
         : 0;
     uint32_t block[64];
     int nb = 0;
+#ifdef A8_HDMI_AUDIO
+    /* Auto on the XL: the same samples into the HDMI ring too (g_dual) */
+    const bool dual = g_dual;
+    uint32_t hhead = g_hhead;
+    int hroom = 0;
+    uint32_t hstep = 0;
+    if (dual) {
+        int hq = (int)(hhead - g_htail);
+        if (hq < 0) hq = 0;
+        if (hq > HDMI_RING) hq = HDMI_RING;
+        hroom = HDMI_RING - hq;
+        hstep = hq < HDMI_RING / 2 ? (uint32_t)(HDMI_RING / 2 - hq) * (65536 / 2) / (HDMI_RING / 2) : 0;
+    }
+    const bool hmute = !g_amp_on;
+#endif
     while (written < nsamp && room > 0) {
         int32_t x = samples[written];
         g_dc_y1 += ((x - g_dc_x1) << 8) - (g_dc_y1 >> 10);   /* y = x - x1 + (1 - 1/1024) y1 */
@@ -288,6 +333,18 @@ static size_t __not_in_flash_func(push_s16_raw)(const void *data, size_t bytes) 
         int32_t s = (g_dc_y1 >> 8) * g_gain / 10000;
         if (s >  32767) s =  32767;
         if (s < -32768) s = -32768;
+#ifdef A8_HDMI_AUDIO
+        if (dual && hroom > 0) {                        /* (full: this one left out) */
+            const int16_t hs = hmute ? 0 : (int16_t)s;
+            g_hring[hhead++ % HDMI_RING] = hs;
+            hroom--;
+            g_hstretch_acc += hstep;
+            if (g_hstretch_acc >= 65536) {
+                g_hstretch_acc -= 65536;
+                if (hroom > 0) { g_hring[hhead++ % HDMI_RING] = hs; hroom--; }
+            }
+        }
+#endif
         uint32_t w = (uint16_t)s | ((uint32_t)(uint16_t)s << 16);
         block[nb++] = w;
         room--;
@@ -300,6 +357,12 @@ static size_t __not_in_flash_func(push_s16_raw)(const void *data, size_t bytes) 
         if (nb >= 63) { g_i2s.write((const uint8_t *)block, nb * 4); nb = 0; }
     }
     if (nb) g_i2s.write((const uint8_t *)block, nb * 4);
+#ifdef A8_HDMI_AUDIO
+    if (dual) {
+        __dmb();                         /* the samples before the index (core 1 reads) */
+        g_hhead = hhead;
+    }
+#endif
     return written * 2;
 }
 
@@ -344,6 +407,7 @@ extern "C" void pico_audio_set_output(int mode) {
     PicoTlv320::Output o = wanted_output();
     g_codec.setOutput(o);
     Serial.printf("[audio] output: %s (%s)\n", output_name(o), g_output_mode ? "fixed" : "auto");
+    DUAL_UPDATE();
 }
 
 /* Settings > Sound output (a8_settings.cpp): 0 - 3 the codec's outputs as

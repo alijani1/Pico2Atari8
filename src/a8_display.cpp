@@ -622,11 +622,33 @@ uint32_t a8_display_push_us(uint32_t *avg_rows) {
  * TODO: flash writes park core 1 (rp2040.idleOtherCore), and with it the
  * line interrupt: the picture drops out for that moment (the driver
  * restarts its stream after). */
+/* (private made public for this one header: hdmi_timing_to_ram() moves the
+ * driver's timing_mode, as the adapter's hdmi_out.cpp does) */
+#define private public
+#define protected public
 #include "drivers/dvhstx/dvhstx.hpp"
+#undef private
+#undef protected
 #include "hardware/structs/hstx_ctrl.h"
 #include "hardware/gpio.h"
 
 static pimoroni::DVHSTX hdmi;                           /* claims DMA channels 0-2 here */
+
+/* The line interrupt reads the mode's timing (a const table, in flash) on
+ * every line. With the other core missing the XIP cache (the emulator, or
+ * the flash clock at 80 MHz on the XL PCB) that read can wait long enough
+ * to miss a line: the stream restarts and the display loses sync for a
+ * moment, every few seconds (Duo XL bench 2026-12-11). A copy in RAM after
+ * each start, as the adapter does (GameAdapterRGBPico hdmi_out.cpp,
+ * keep_running_during_flash_writes). Swapping the pointer while the
+ * interrupt runs is safe: one word, and both copies are the same. */
+static struct dvi_timing hdmi_timing_ram;
+static void hdmi_timing_to_ram(void) {
+    if (!hdmi.timing_mode || hdmi.timing_mode == &hdmi_timing_ram) return;
+    hdmi_timing_ram = *hdmi.timing_mode;
+    __dmb();
+    hdmi.timing_mode = &hdmi_timing_ram;
+}
 static uint32_t hdmi_pal[256];                          /* index -> an RGB565 pixel twice */
 static uint8_t  hdmi_src_row[SCR_H];                    /* STRETCH: each row's source line */
 static uint8_t  atari332[256];                          /* Atari colour -> RGB332 (canvas) */
@@ -1301,6 +1323,7 @@ void a8_display_core1_loop(void) {
         hdmi_ok = hdmi.init(m.w, m.h, pimoroni::DVHSTX::MODE_RGB565, false, pins);
 #endif
         if (hdmi_ok) {
+            hdmi_timing_to_ram();
             out_words = hdmi.get_width() / 2;
             out_lines = hdmi.get_height();
         }
