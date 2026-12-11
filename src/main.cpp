@@ -32,6 +32,14 @@
 #ifdef A8_HEADLESS
 #include <hardware/structs/watchdog.h>
 #endif
+#ifdef PICO_XL
+/* The Duo Ultimate XL PCB's own parts (expander, flash clock, LCD clock,
+ * DB9 pins 7 / 8, debug UART): compiled here, see xl_board.h. */
+#include "xl_board_impl.h"
+#define XL_STEP(...) xl_dbg(__VA_ARGS__)
+#else
+#define XL_STEP(...) do { } while (0)
+#endif
 
 extern "C" {
 #include "atari.h"
@@ -47,6 +55,7 @@ volatile const char *a8_stage = "menu";
 /* atari800's Log_print and our own debug lines. */
 extern "C" void a8_log_write(const char *line) {
     Serial.printf("[a8] %s\n", line);
+    XL_STEP("[a8] %s\r\n", line);
 }
 
 extern volatile uint32_t a8_fault_pc, a8_fault_lr, a8_fault_cfsr;
@@ -232,15 +241,22 @@ static void __attribute__((noreturn)) next_game(void) {
 void setup() {
     Serial.begin(115200);
     Serial.println("[a8] Pico2Atari8 " A8_VERSION);
+#ifdef PICO_XL
+    xl_board_early();                  /* clk_peri, expander (buttons, USB-A 5 V), DB9 pins 7 / 8 */
+#endif
     a8_debug_init();
     a8_flash_init();
+    XL_STEP("[boot] %lu ms  settings\r\n", (unsigned long)millis());
     a8_settings_load();
     int vol = handoff_volume_read();
     pico_audio_set_volume_pct(vol >= 0 ? vol : 50);
     board_pins_load();                 /* audio / amp pins (Quad profile) */
     romfs_init();
+    XL_STEP("[boot] %lu ms  input (USB host)\r\n", (unsigned long)millis());
     a8_input_init();
+    XL_STEP("[boot] %lu ms  display\r\n", (unsigned long)millis());
     a8_display_init();
+    XL_STEP("[boot] %lu ms  menu\r\n", (unsigned long)millis());
     if (pico_drive_requested()) pico_drive_run();      /* never returns */
 
 #ifdef A8_HEADLESS
@@ -437,5 +453,11 @@ void loop1() {
         Serial.printf("[hb] %s: frames %lu, 6502 PC %04x, shown %lu, stack %lu\n",
                       (const char *)a8_stage, (unsigned long)g_frames, CPU_regPC,
                       (unsigned long)shown, (unsigned long)emu_stack_used());
+#if defined(PICO_XL) && XL_DEBUG_UART
+        static uint32_t hb_n = 0;
+        if (++hb_n % 5 == 0 || a8_fault_pc)      /* (every 5 s on the UART; a crash at once) */
+            xl_dbg("[hb] %s: frames %lu, pc %04x, fault %08lx\r\n", (const char *)a8_stage,
+                   (unsigned long)g_frames, CPU_regPC, (unsigned long)a8_fault_pc);
+#endif
     }
 }

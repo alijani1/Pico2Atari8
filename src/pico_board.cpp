@@ -63,6 +63,25 @@ board_pins_t g_pins = {
     /* backlight          */ 5,
     /* stick_x stick_y    */ -1, -1,
 };
+#elif defined(PICO_XL)
+/* Duo Ultimate XL PCB (GameAdapterRGBPico data/duoxlpcb.json), chain-booted:
+ * only menu / start are used from here (USB ROM drive mode: either leaves
+ * it) - the expander's MENU (bit 6) and Black (bit 4) as virtual pins
+ * (xl_board.h: digitalRead() reads them). a8_input.cpp reads the controls
+ * itself. No PWM audio (I2S to the TLV320), no backlight pin (the
+ * ESP32-C3's, full on). */
+board_pins_t g_pins = {
+    /* up down left right */ -1, -1, -1, -1,
+    /* fire fire2 fire3 fire4 */ -1, -1, -1, -1,
+    /* fireb fireb2 fireb3 */ -1, -1, -1,
+    /* start coin menu    */ 64 + 4, -1, 64 + 6,   /* XL_EXP_PIN(4) Black, XL_EXP_PIN(6) MENU */
+    /* nav_up nav_down    */ -1, -1,
+    /* joy_x joy_y        */ -1, -1,
+    /* joy_click          */ -1,
+    /* audio amp          */ -1, -1,
+    /* backlight          */ -1,
+    /* stick_x stick_y    */ -1, -1,
+};
 #elif defined(PICO_FRUITJAM)
 /* Adafruit Fruit Jam (RP2350B), the headless sound test, standalone: only
  * menu / start are used from here (USB ROM drive mode: button 2 held at

@@ -8,7 +8,7 @@
 
 #include <stdint.h>
 
-#if defined(PICO_QUAD) || defined(PICO_DUO)
+#if defined(PICO_QUAD) || defined(PICO_DUO) || defined(PICO_XL)
 
 void paddles_init(void);
 /* Call often (once a frame or more): collects the last pot reading once it's

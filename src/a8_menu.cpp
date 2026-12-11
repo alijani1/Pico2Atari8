@@ -69,11 +69,28 @@ static const char *kind_of(const char *path) {
 static bool picked_alt = false, picked_osb = false;
 bool a8_menu_picked_alt(void) { return picked_alt; }
 bool a8_menu_picked_osb(void) { return picked_osb; }
-#ifdef PICO_FRUITJAM
+#if defined(PICO_FRUITJAM) && !defined(PICO_XL)   /* (the XL PCB has no PSRAM) */
 /* (in its PSRAM: the list is only used here, never by the emulator, and the
  * Fruit Jam's SRAM is short with HDMI sound - 36 KB for its packet queue;
  * PSRAM isn't zeroed at start, but every entry is written before use) */
 PSRAM static Game games[MAX_GAMES + 2];
+#elif defined(PICO_XL)
+/* (The Duo XL PCB: no PSRAM, and its SRAM is short with HDMI sound and the
+ * LCD mirror (the menus' 75 KB canvas comes from the heap). The list lives
+ * at the end of the emulator's screen buffer instead (a8_platform.c, 90 KB):
+ * idle until a game starts, and the list isn't used from then on (the game
+ * file's path is copied first, main.cpp; back to the list is a reboot). A
+ * zip's unpacking uses the buffer's first 36 KB (a8_zip.cpp: the deflate
+ * window and a sector) - below the list.) */
+extern "C" uint8_t *a8_screen_scratch(size_t *size);    /* a8_platform.c */
+static_assert(384 * 240 - (MAX_GAMES + 2) * sizeof(Game) - 8 >= 32768 + 4096,
+              "the game list must stay clear of a8_zip.cpp's dictionary and sector");
+static Game *xl_games(void) {
+    size_t cap;
+    uint8_t *s = a8_screen_scratch(&cap);
+    return (Game *)(s + ((cap - (MAX_GAMES + 2) * sizeof(Game)) & ~(size_t)7));
+}
+#define games (xl_games())
 #else
 static Game games[MAX_GAMES + 2];
 #endif

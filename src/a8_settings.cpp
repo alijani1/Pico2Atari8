@@ -39,6 +39,9 @@
 #include "a8_ctltest.h"
 #include "pico_audio.h"
 #include "pico_handoff.h"
+#ifdef PICO_XL
+#include "xl_board.h"                    /* Yellow at start: the default screen mode */
+#endif
 
 static const uint32_t MAGIC = 0x53384133u;    /* "3A8S" (2: no paddles; 1: keyboard was a yes/no) */
 
@@ -119,7 +122,7 @@ static uint32_t cfgs_check(uint32_t magic, const void *g, uint32_t bytes, uint32
  * a second fire and Yellow does nothing: they used to be OPTION / SPACE
  * (5200: *), easy to hit by accident in the middle of a game - OPTION and
  * SPACE are on the on-screen keyboard, * on the keypad. */
-#ifdef PICO_FRUITJAM
+#if defined(PICO_FRUITJAM) && !defined(PICO_XL)   /* (the XL: real buttons, the defaults below) */
 /* The Fruit Jam's USB pad (a8_input.cpp): X (the Yellow slot) OPTION and L
  * (side L) SPACE - a pad has no keyboard keys of its own to reach them. */
 static const uint8_t DEFAULT_800[A8_GB_COUNT] = {
@@ -193,16 +196,22 @@ static bool games_dirty_set(void);
  * (GPIO 5, low when pressed) held at power-on: the default screen mode,
  * for a display that doesn't take the saved one (saved when a game ends).
  * (Button 1 is also BOOT - the bootloader; button 2 is the ROM drive.) */
+/* (The Duo XL PCB: Yellow, on the expander - xl_board_early() has read it.) */
 static void fruitjam_apply(bool saved) {
 #ifdef A8_HDMI
     if (!saved) a8_settings.screen_mode = a8_display_hdmi_mode_default();
+#ifdef PICO_XL
+    const bool reset_held = digitalRead(XL_EXP_PIN(XL_EXP_BIT_YELLOW)) == LOW;
+#else
     const uint RESET_PIN = 5;
     gpio_init(RESET_PIN);
     gpio_set_dir(RESET_PIN, GPIO_IN);
     gpio_pull_up(RESET_PIN);
     delayMicroseconds(100);
-    if (!gpio_get(RESET_PIN) && a8_settings.screen_mode != a8_display_hdmi_mode_default()) {
-        Serial.println("[settings] button 3 held: the default screen mode");
+    const bool reset_held = !gpio_get(RESET_PIN);
+#endif
+    if (reset_held && a8_settings.screen_mode != a8_display_hdmi_mode_default()) {
+        Serial.println("[settings] button 3 (XL: Yellow) held: the default screen mode");
         a8_settings.screen_mode = a8_display_hdmi_mode_default();
         games_dirty_set();
     }
@@ -494,7 +503,11 @@ void a8_settings_save_game(void) {
 /* The rows, in the order shown; which there are depends on the device. */
 enum { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_MACHINE, ROW_TV, ROW_PADDLES, ROW_SCALE, ROW_TEST, ROW_BACK,
        ROW_SOUND, ROW_SCREEN };
-#if defined(PICO_FRUITJAM) && defined(A8_HDMI)
+#if defined(PICO_XL)
+/* (the Fruit Jam's, and Paddle sensitivity: the XL has paddle ports) */
+static const int ROW_LIST[] = { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_SOUND, ROW_SCREEN, ROW_SCALE,
+                                ROW_MACHINE, ROW_TV, ROW_PADDLES, ROW_TEST, ROW_BACK };
+#elif defined(PICO_FRUITJAM) && defined(A8_HDMI)
 static const int ROW_LIST[] = { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_SOUND, ROW_SCREEN, ROW_SCALE,
                                 ROW_MACHINE, ROW_TV, ROW_TEST, ROW_BACK };
 #elif defined(PICO_FRUITJAM)
@@ -521,7 +534,9 @@ static const int ROW_H = 10, LIST_Y = 10, SHOWN = 7, PANEL_W = 160, FONT = 1, TE
 static const char *const NAMES[] = { "Keyboard", "FPS display", "Volume", "Default machine", "TV system",
                                      "Paddle sensitivity", "Scale", "Controller test", "Back",
                                      "Sound output", "Screen mode" };
-#if defined(PICO_FRUITJAM) && defined(A8_HDMI)
+#if defined(PICO_XL)
+static const int ROW_H = 17, LIST_Y = 32, SHOWN = ROWS, PANEL_W = 320, FONT = 2, TEXT_X = 16;   /* (11 rows, to 219) */
+#elif defined(PICO_FRUITJAM) && defined(A8_HDMI)
 static const int ROW_H = 18, LIST_Y = 32, SHOWN = ROWS, PANEL_W = 320, FONT = 2, TEXT_X = 16;   /* (10 rows) */
 #else
 static const int ROW_H = 20, LIST_Y = 34, SHOWN = ROWS, PANEL_W = 320, FONT = 2, TEXT_X = 16;   /* (22: 8 rows; 9 with Scale) */
@@ -602,7 +617,11 @@ static void draw_footer(int sel) {
         tft.setTextFont(1);
         tft.setTextColor(COL_HINT, COL_BG);
         tft.setCursor(8, list_end);
+#ifdef PICO_XL
+        tft.print("Black screen later? Hold Yellow while it starts.");
+#else
         tft.print("Black screen later? Hold button 3 at power-on.");   /* (6 px: 276) */
+#endif
     }
 }
 
@@ -638,7 +657,11 @@ static bool try_screen_mode(void) {
                 tft.setTextFont(1);
                 tft.setTextColor(COL_TEXT, COL_SEL_BG);
                 tft.setCursor(bx + 14, by + 56);
+#ifdef PICO_XL
+                tft.print("Later: Yellow held at start = 800x480");
+#else
                 tft.print("Later: button 3 at power-on = 800x480");
+#endif
             }
             uint8_t b = a8_input_menu();
             if (b & A8M_OK) { keep = true; break; }

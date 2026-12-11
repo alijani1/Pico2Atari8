@@ -30,6 +30,9 @@
  * 24-215 over all 240. TV's blend (the middle pixel of each 3) is made as
  * the line is turned into RGB565, not on overlay lines.
  *
+ * HDMI and the LCD at once (A8_LCD_MIRROR, the Duo Ultimate XL PCB): see
+ * "LCD mirror" in the HDMI section below.
+ *
  * 160x80 panel (PICO_TINY_SCREEN, the Duo Ultimate): core 1 shrinks the
  * same snapshot to 160x80 (a8_scale.c; Scale mode from the settings) 16
  * rows at a time, each band going out by DMA while the next is shrunk (as
@@ -803,6 +806,165 @@ static void hdmi_pal_atari(void) {
     }
 }
 
+#ifdef A8_LCD_MIRROR
+/* (The XL PCB has no PSRAM: the on-screen keyboard's strip (hdmi_draw_osk,
+ * below) shares RAM with the LCD mirror's two bands - both are core 1's,
+ * used one after the other in its loop, and the LCD push has waited for its
+ * last DMA before it returns.) */
+static const int LCD_BAND = 5;                          /* rows a DMA push (5: the keyboard strip's size, 6400 bytes) */
+static union {
+    uint16_t band[2][SCR_W * LCD_BAND];
+    uint8_t  strip[OSK_CELL_H * SCR_W];
+} lcd_ram __attribute__((aligned(4)));
+#endif
+
+#ifdef A8_LCD_MIRROR
+/* ---- LCD mirror (the Duo Ultimate XL PCB) ---------------------------------
+ * The XL has an ST7789 240x320 panel (landscape 320x240) as well as HDMI,
+ * and shows everything on both. The panel is fed from core 1's loop, never
+ * from the HDMI line interrupt: the interrupt (core 1, highest priority)
+ * preempts the push wherever it is and the SPI DMA runs on meanwhile - the
+ * panel has no CS (tied to GND, SPI mode 3), so a pause between bytes is
+ * harmless. Nothing here turns interrupts off or waits on the line
+ * interrupt. HDMI sound is topped up between the bands (a full panel is
+ * ~11 ms of SPI at 120 MHz; the packet queue holds ~18 ms).
+ *
+ * What it shows, as colour indices through a palette into two bands of
+ * LCD_BAND rows (DMA, ping-pong; the next band is made while one goes out):
+ *   menus      the canvas (frame8, RGB332), every 20 ms
+ *   a game     each finished frame (after hdmi_compose): its rows as the
+ *              HDMI lines read them - the overlay rows from frame8, the
+ *              rest scaled straight from Screen_atari (TV's blend as the
+ *              320x240 panels do it) - through the Atari palette
+ * Only rows whose hash changed are sent (row_hash), as on the Quad; a
+ * switch between the two sends all of it.
+ *
+ * Start: SCK has been held high since before setup() (xl_board_impl.h);
+ * SPI1 is set up in mode 3 at the LCD's speed before tft.init() attaches
+ * its pins, so the clock never drops (one stray edge shifts every later
+ * byte on a CS-less panel); tft_espi_keep_spi_mode.py keeps TFT_eSPI in
+ * mode 3 after each write. A second init once 1.2 s have passed: the USB-A
+ * ports' 5 V switch-on can reset the panel in the middle of the first one
+ * on a weak supply (adapter bring-up 2026-12-11). The backlight is always on
+ * (the ESP32-C3's pin, pulled up). */
+#ifndef XL_TFT_ROTATION
+#define XL_TFT_ROTATION 1                               /* landscape, as the adapter's */
+#endif
+static uint16_t lcd_pal332[256];                        /* RGB332 -> panel RGB565 (byte-swapped) */
+static volatile bool lcd_ready = false;                 /* started (both inits done) */
+static volatile bool lcd_redraw = true;                 /* send every row next time */
+static uint8_t lcd_line[SCR_W];                         /* a scaled game row */
+static uint32_t lcd_menu_at = 0;
+
+static void lcd_init_panel(void) {
+    tft.init();
+    tft.setRotation(XL_TFT_ROTATION);
+    tft.setSwapBytes(false);
+    tft.fillScreen(TFT_BLACK);                          /* the panel's RAM is random after power-up */
+}
+
+/* Core 0, at boot (a8_display_init). */
+static void lcd_start(void) {
+    extern SPIClassRP2040 spi;                          /* TFT_eSPI's SPI1 (TFT_eSPI_RP2040.c) */
+    gpio_put(TFT_SCLK, 1);                              /* (already an output, high: no gpio_init) */
+    gpio_set_dir(TFT_SCLK, GPIO_OUT);
+    spi.beginTransaction(SPISettings(SPI_FREQUENCY, MSBFIRST, TFT_SPI_MODE));
+    spi.endTransaction();
+    lcd_init_panel();
+    if (!tft.initDMA()) Serial.println("[display] LCD initDMA failed");
+    for (int i = 0; i < 256; i++) {
+        uint32_t r = (i >> 5) & 7, g = (i >> 2) & 7, b = i & 3;
+        uint16_t c = (uint16_t)(((r * 31 / 7) << 11) | ((g * 63 / 7) << 5) | (b * 31 / 3));
+        lcd_pal332[i] = (uint16_t)((c >> 8) | (c << 8));
+    }
+    Serial.printf("[display] LCD ST7789 on SPI1 at %lu Hz (clk_peri %lu Hz), mode %d%c",
+                  (unsigned long)spi_get_baudrate(spi1), (unsigned long)clock_get_hz(clk_peri),
+                  (int)TFT_SPI_MODE, 10);
+}
+
+/* Core 0, at the end of a8_display_init: the second init, then core 1 may push. */
+static void lcd_second_init(void) {
+    while (millis() < 1200) tight_loop_contents();
+    lcd_init_panel();
+    lcd_redraw = true;
+    lcd_ready = true;
+    Serial.printf("[display] LCD init again at %lu ms%c", (unsigned long)millis(), 10);
+}
+
+static uint32_t __not_in_flash_func(lcd_hash_row)(const uint8_t *row) {
+    const uint32_t *w = (const uint32_t *)row;
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < SCR_W / 4; i++) h = (h ^ w[i]) * 16777619u;
+    return h;
+}
+
+/* Core 1: send the rows that changed. game: the picture (see above), else
+ * the canvas. */
+static void __not_in_flash_func(lcd_push)(bool game) {
+    uint32_t t0 = time_us_32(), sent = 0;
+    const bool full = lcd_redraw;
+    lcd_redraw = false;
+    const int mode = hdmi_mode, top = ov_top, bottom = ov_bottom;
+    const uint16_t *pal = game ? pal565 : lcd_pal332;
+    int buf = 0, n = 0, y0 = 0;
+    tft.startWrite();
+    for (int y = 0; y <= SCR_H; y++) {
+        const uint8_t *src = nullptr;
+        bool blend = false;
+        if (y < SCR_H) {
+            if (game && y >= top && y < bottom) {
+                hdmi_scaled_row(y, mode, lcd_line);
+                src = lcd_line;
+                blend = mode == A8_BIG_TV;
+            } else {
+                src = frame8 + y * SCR_W;
+            }
+            uint32_t h = lcd_hash_row(src);
+            if (!full && h == row_hash[y]) src = nullptr;   /* unchanged */
+            else row_hash[y] = h;
+        }
+        if (src) {
+            if (!n) y0 = y;
+            uint16_t *d = lcd_ram.band[buf] + n * SCR_W;
+            for (int x = 0; x < SCR_W; x++) d[x] = pal[src[x]];
+            if (blend)                     /* TV: the middle pixel of each 3, as push_rows */
+                for (int x = (SCR_W - 240) / 2 + 1; x < (SCR_W + 240) / 2; x += 3) {
+                    uint32_t a = pal_plain[src[x]], b = pal_plain[src[x + 1]];
+                    uint16_t c = (uint16_t)(((a & 0xF7DEu) + (b & 0xF7DEu)) >> 1);
+                    d[x] = (uint16_t)((c >> 8) | (c << 8));
+                }
+            n++;
+            sent++;
+        }
+        /* a band full, a run ended or the last row: out it goes */
+        if (n && (n == LCD_BAND || !src)) {
+            tft.dmaWait();                 /* the other band is out: the bus is idle */
+            tft.setAddrWindow(0, y0, SCR_W, n);
+            tft.pushPixelsDMA(lcd_ram.band[buf], SCR_W * n);
+            buf ^= 1;
+            n = 0;
+#ifdef A8_HDMI_AUDIO
+            if (hdmi_audio_on) hdmi_audio_feed();
+#endif
+        }
+    }
+    tft.dmaWait();
+    tft.endWrite();
+    push_us_sum += time_us_32() - t0;
+    rows_sum += sent;
+}
+
+/* Core 1, every loop: the menus' canvas every 20 ms (a game: from the
+ * frame code). */
+static void lcd_menu_poll(void) {
+    if (!lcd_ready || hdmi_game) return;
+    uint32_t now = millis();
+    if (now - lcd_menu_at < 20) return;
+    lcd_menu_at = now;
+    lcd_push(false);
+}
+#endif  /* A8_LCD_MIRROR */
+
 /* Core 0, at boot: the canvas, then core 1 starts the output (the driver's
  * interrupt runs on the core that starts it). */
 void a8_display_init(void) {
@@ -821,6 +983,9 @@ void a8_display_init(void) {
     canvas.fillSprite(TFT_BLACK);
     for (int y = 0; y < SCR_H; y++) hdmi_src_row[y] = (uint8_t)(24 + y * 192 / SCR_H);
     hdmi_pal_332();
+#ifdef A8_LCD_MIRROR
+    lcd_start();                         /* (before HDMI: core 1 isn't pushing yet) */
+#endif
     hdmi_wanted = true;
     for (uint32_t t0 = millis(); !hdmi_started && millis() - t0 < 2000; ) delay(1);
     Serial.printf("[display] HDMI %s: sys %lu MHz, HSTX %lu MHz, peri %lu MHz%c",
@@ -829,10 +994,16 @@ void a8_display_init(void) {
                   (unsigned long)(clock_get_hz(clk_hstx) / 1000000),
                   (unsigned long)(clock_get_hz(clk_peri) / 1000000), 10);
     a8_display_report();
+#ifdef A8_LCD_MIRROR
+    lcd_second_init();
+#endif
 }
 
 void a8_display_start(void) {
     hdmi_pal_atari();
+#ifdef A8_LCD_MIRROR
+    lcd_redraw = true;                   /* the game's rows: all of them */
+#endif
     ov_redraw = true;
     ov_top = 0;
     ov_bottom = SCR_H;
@@ -852,6 +1023,9 @@ void a8_display_stop(void) {
             frame8[y * SCR_W + x] = atari332[src[y * Screen_WIDTH + x]];
     hdmi_game = false;
     hdmi_pal_332();
+#ifdef A8_LCD_MIRROR
+    lcd_redraw = true;                   /* the menus' canvas: all of it */
+#endif
 }
 
 /* Core 0, end of each emulated frame: just a flag (the lines are read from
@@ -870,7 +1044,13 @@ void a8_display_refresh(void) { a8_display_frame(); }
  * half-drawn keys for a frame when the cursor moved. */
 /* (in PSRAM: written only when the keyboard changes, then copied to frame8
  * - never read by the line interrupt; SRAM is short with HDMI sound) */
+#ifdef A8_LCD_MIRROR
+/* (The XL PCB has no PSRAM: the strip shares RAM with the LCD mirror's two
+ * bands, lcd_ram above.) */
+#define osk_strip lcd_ram.strip
+#else
 PSRAM static uint8_t osk_strip[OSK_CELL_H * SCR_W];
+#endif
 
 static void osk_strip_glyph(int x, int y, const uint8_t *g, int scale, uint8_t colour) {
     for (int r = 0; r < 7; r++)
@@ -996,6 +1176,7 @@ static void hdmi_compose(void) {
     push_count++;
 }
 
+
 #ifdef A8_HDMI_AUDIO
 /* Sound over HDMI on / off (core 1 restarts the output with or without
  * it). False if the mode had no room for it. */
@@ -1106,9 +1287,17 @@ void a8_display_core1_loop(void) {
         if (frame_ready) {
             hdmi_compose();
             frame_ready = false;
+#ifdef A8_LCD_MIRROR
+            /* (after the compose: the overlay rows are in frame8; a frame
+             * that comes meanwhile is the next one sent) */
+            if (lcd_ready) lcd_push(true);
+#endif
         }
     }
     composing = false;
+#ifdef A8_LCD_MIRROR
+    lcd_menu_poll();
+#endif
 }
 
 /* The driver's code, compiled here (last: its file-level names stay out of

@@ -45,6 +45,22 @@
  * Adafruit Fruit Jam (PICO_FRUITJAM, the headless sound test): only its
  * three buttons - 1 fire, 2 START, 3 the next game on the drive.
  *
+ * Duo Ultimate XL PCB (PICO_XL, with PICO_FRUITJAM; GameAdapterRGBPico
+ * data/duoxlpcb.json): the Quad's controls on the Duo's two DB9 ports, the
+ * device buttons on the PCA9555 expander (xl_board.h: virtual pins that
+ * digitalRead() reads), and the Fruit Jam's USB-A pads / keyboard:
+ *
+ *   Ports 1-2 (DB9)   Atari joysticks 1-2; paddles (pico_paddles.cpp)
+ *   Joy-Con stick     also joystick 1; its click = fire 1 (as the Quad)
+ *   Red, Green, Yellow, Blue, side buttons: Game Settings' slots (as the Quad)
+ *   Black / White     START / SELECT (as the Duo)
+ *   MENU              tap: on-screen keyboard; hold 1 s: the game list
+ *   USB pads          their D-pad / stick joystick 1 (through the "5-way"
+ *                     slot here, PIN_5WAY), B A X Y L R the slots Red Green
+ *                     Yellow Blue side L side R, Start / Select START /
+ *                     SELECT, both MENU; a second pad player 2 (as the
+ *                     Fruit Jam's)
+ *
  * A 5200 game (any device; a8_is_5200) has its own controls:
  *
  *   Joy-Con stick     controller 1's analog stick (POKEY pots 0/1)
@@ -71,6 +87,9 @@
 #ifdef PICO_FRUITJAM
 #include "a8_display.h"                    /* V: the next HDMI mode */
 #endif
+#ifdef PICO_XL
+#include "xl_board.h"                      /* the expander's buttons (virtual pins) */
+#endif
 
 extern "C" {
 #include "akey.h"
@@ -96,6 +115,19 @@ enum { VPIN_BASE = 48,                      /* above the RP2350B's GPIO 0-47 */
        VP_UP = VPIN_BASE, VP_DOWN, VP_LEFT, VP_RIGHT, VP_FIRE, VP_SELECT, VP_OPTION, VP_BLUE,
        VP_GREEN, VP_YELLOW, VP_SIDE_L, VP_SIDE_R,  /* a USB pad's B, X, L, R (A8_USB_HOST) */
        VPIN_END };
+#ifdef PICO_XL
+/* The Duo XL PCB's DB9 ports (adapter data/duoxlpcb.json; the Duo's
+ * circuits, relabelled): port 1 up 32, down 33, left 37, right 28, fire 25;
+ * port 2 up 26, down 46, left 34, right 35, fire 36. GPIO 32 is the debug
+ * UART's TX in XL_DEBUG_UART builds: port 1's up isn't read then. The
+ * serial monitor's and USB pad 1's directions come in as PIN_5WAY. */
+static const int NUM_PORTS = 2;
+static const int8_t PORT_PINS[2][5] = {     /* up down left right fire */
+    { XL_DEBUG_UART ? -1 : 32, 33, 37, 28, 25 },
+    { 26, 46, 34, 35, 36 },
+};
+static const int PIN_SIDE_UP = XL_EXP_PIN(XL_EXP_BIT_SIDE_L), PIN_SIDE_DOWN = XL_EXP_PIN(XL_EXP_BIT_SIDE_R);
+#else
 static const int NUM_PORTS = 1;
 static const int8_t PORT_PINS[1][5] = {     /* up down left right fire */
     { VP_UP, VP_DOWN, VP_LEFT, VP_RIGHT, VP_FIRE },
@@ -106,6 +138,7 @@ static const int PIN_SIDE_UP = VP_SIDE_L, PIN_SIDE_DOWN = VP_SIDE_R;
 #else
 static const int PIN_SIDE_UP = -1, PIN_SIDE_DOWN = -1;              /* none */
 #endif
+#endif  /* !PICO_XL */
 #else
 static const int NUM_PORTS = 4;
 static const int8_t PORT_PINS[4][5] = {     /* up down left right fire */
@@ -122,6 +155,19 @@ static const int PIN_SELECT = 24, PIN_START = 22, PIN_MENU = 23, PIN_CLICK = -1;
 static const int PIN_JOY_X = -1, PIN_JOY_Y = -1;                     /* no Joy-Con */
 static const int8_t PIN_5WAY[4] = { 25, 8, 12, 6 };                  /* up down left right */
 static const int PIN_RETURN = 7;                                     /* the 5-way's press */
+#elif defined(PICO_XL)
+/* The expander's buttons (xl_board.h); the Joy-Con on ADC 44 / 45 as the
+ * Quad's (adapter data/duoxlpcb.json: up / down 45, left / right 44).
+ * TODO: XL PCB: check the Joy-Con's directions on the board (the Quad's
+ * sense is assumed). PIN_5WAY: the serial monitor's and USB pad 1's
+ * directions (virtual pins), as joystick 1's. */
+static const int PIN_RED = XL_EXP_PIN(XL_EXP_BIT_RED), PIN_GREEN = XL_EXP_PIN(XL_EXP_BIT_GREEN);
+static const int PIN_BLUE = XL_EXP_PIN(XL_EXP_BIT_BLUE), PIN_YELLOW = XL_EXP_PIN(XL_EXP_BIT_YELLOW);
+static const int PIN_SELECT = XL_EXP_PIN(XL_EXP_BIT_WHITE), PIN_START = XL_EXP_PIN(XL_EXP_BIT_BLACK);
+static const int PIN_MENU = XL_EXP_PIN(XL_EXP_BIT_MENU), PIN_CLICK = XL_EXP_PIN(XL_EXP_BIT_CLICK);
+static const int PIN_JOY_X = 44, PIN_JOY_Y = 45;
+static const int8_t PIN_5WAY[4] = { VP_UP, VP_DOWN, VP_LEFT, VP_RIGHT };
+static const int PIN_RETURN = PIN_SIDE_DOWN;                         /* the right side button */
 #elif defined(PICO_FRUITJAM)
 /* The Fruit Jam's three buttons (active LOW, pulled up): button 1 (GPIO 0,
  * also BOOT) = fire, button 2 (GPIO 4) = START, button 3 (GPIO 5) = MENU
@@ -344,7 +390,14 @@ static bool    usb_in_game = false;                      /* a8_input_frame: yes,
 
 /* Core 0, once (a8_input_init). */
 static void usb_start(void) {
+#ifdef PICO_XL
+    /* the XL PCB: D+ 1 (the hub's upstream port), the ports' 5 V on the
+     * expander (a virtual pin: digitalWrite() reaches it, xl_board.h) - not
+     * the Fruit Jam's GPIO 11, the DB9 pin 7 +5 V switch here */
+    const usb_pads_config_t cfg = { XL_USB_DP_PIN, XL_EXP_PIN(XL_EXP_BIT_USB_5V), 1, A8_USB_PIO, A8_USB_DMA };
+#else
     const usb_pads_config_t cfg = { PIN_USB_HOST_DP, PIN_5V_EN, PIN_5V_EN_STATE, A8_USB_PIO, A8_USB_DMA };
+#endif
     usb_pads_begin(&cfg);
 }
 
@@ -555,6 +608,15 @@ static bool usb_down(int p) {
     if (p == PIN_RED)   return b & A8U_B;
     if (p == PIN_START) return (b & A8U_START) && !combo;
     if (p == PIN_MENU)  return combo || (b & A8U_MENU);
+#ifdef PICO_XL
+    /* the XL's slots are the expander's buttons, not the virtual ones above */
+    if (p == PIN_GREEN)     return b & A8U_A;
+    if (p == PIN_YELLOW)    return b & A8U_X;
+    if (p == PIN_BLUE)      return b & A8U_Y;
+    if (p == PIN_SIDE_UP)   return b & A8U_L;
+    if (p == PIN_SIDE_DOWN) return b & A8U_R;
+    if (p == PIN_SELECT)    return (b & A8U_SELECT) && !combo;
+#endif
     return false;
 }
 
@@ -574,15 +636,24 @@ void a8_input_usb_diag(A8UsbDiag *d) {
 
 /* A real button (GPIO) or a key standing in for it. */
 /* (or the USB pad / keyboard: A8_USB_HOST) */
+#ifdef PICO_XL
+/* (and the expander's buttons, virtual pins past the GPIOs and VPIN_END) */
+static inline bool hw_pin(int p) { return p < VPIN_BASE || p >= XL_EXP_PIN_BASE; }
+#else
+static inline bool hw_pin(int p) { return p < VPIN_BASE; }
+#endif
+/* A device button alone (the menus: a USB pad's buttons mean other things there) */
+static inline bool hw_low(int p) { return p >= 0 && hw_pin(p) && digitalRead(p) == LOW; }
 static inline bool low(int p) {
 #ifdef A8_USB_HOST
-    return p >= 0 && ((p < VPIN_BASE && digitalRead(p) == LOW) || vpin_down(p) || usb_down(p));
+    return p >= 0 && ((hw_pin(p) && digitalRead(p) == LOW) || vpin_down(p) || usb_down(p));
 #else
-    return p >= 0 && ((p < VPIN_BASE && digitalRead(p) == LOW) || vpin_down(p));
+    return p >= 0 && ((hw_pin(p) && digitalRead(p) == LOW) || vpin_down(p));
 #endif
 }
 #else
 static inline bool low(int p) { return p >= 0 && digitalRead(p) == LOW; }
+static inline bool hw_low(int p) { return low(p); }
 #endif
 
 /* The Duo's 5-way as joystick directions (none elsewhere). */
@@ -896,7 +967,7 @@ bool a8_input_frame(void) {
         if (yellow && click) combo = true;
         else if (!yellow && !click) combo = false;
         bool joy_paddle = a8_settings_game_paddle();
-#ifdef PICO_QUAD
+#if defined(PICO_QUAD) || defined(PICO_XL)
         if (paddles_present(0)) joy_paddle = false;     /* the real ones */
 #endif
         uint8_t joy = joycon_read() | five_way();
@@ -1124,7 +1195,31 @@ static uint8_t menu_sound(uint8_t b) {
     return b;
 }
 
-#ifdef PICO_FRUITJAM
+#ifdef A8_USB_HOST
+/* The USB pads and keyboard in the menus (the Fruit Jam's and the XL's). */
+static uint8_t menu_usb(uint8_t b) {
+    /* the pad's A: OK; B and the keyboard's Esc / Backspace: back; X: Game
+     * Settings (Green on the other devices); Enter: OK */
+    /* (player 2's pad too: D-pad / stick, A, B, X, Start as player 1's) */
+    const uint32_t u2 = usb_pads_buttons(1) | usb_pads_stick_dirs(1);
+    /* (the pads' own buttons: the keyboard's fire keys share B's slot, and
+     * Alt shouldn't be "back" here - the keyboard has Enter and Esc) */
+    const uint32_t u = usb_pads_buttons(0) | (u2 & ~(A8U_START | A8U_SELECT));
+    if (u2 & A8U_UP)    b |= A8M_UP;
+    if (u2 & A8U_DOWN)  b |= A8M_DOWN;
+    if (u2 & A8U_LEFT)  b |= A8M_LEFT;
+    if (u2 & A8U_RIGHT) b |= A8M_RIGHT;
+    if (u2 & A8U_START) b |= A8M_OK;
+    const bool k_back = usb_pads_keyboard() && (usb_kbd_has(0x29) || usb_kbd_has(0x2A));
+    if (u & A8U_A) b |= A8M_OK;
+    if (((u & A8U_B) && !(u & A8U_A)) || k_back) { b &= ~A8M_OK; b |= A8M_BACK; }
+    if (u & A8U_X) b |= A8M_GREEN;
+    if (usb_pads_keyboard() && (usb_kbd_has(0x28) || usb_kbd_has(0x58))) b |= A8M_OK;
+    return b;
+}
+#endif
+
+#if defined(PICO_FRUITJAM) && !defined(PICO_XL)
 /* Three buttons: 1 down, 2 OK, 3 tap up / held (0.6 s) back; and the
  * serial monitor's keys. */
 uint8_t a8_input_menu(void) {
@@ -1153,43 +1248,47 @@ uint8_t a8_input_menu(void) {
     if (low(PIN_START) || port_fire(0)) b |= A8M_OK;
     if (low(PIN_SELECT)) b |= A8M_ALT;
 #ifdef A8_USB_HOST
-    /* the pad's A: OK; B and the keyboard's Esc / Backspace: back; X: Game
-     * Settings (Green on the other devices); Enter: OK */
-    /* (player 2's pad too: D-pad / stick, A, B, X, Start as player 1's) */
-    const uint32_t u2 = usb_pads_buttons(1) | usb_pads_stick_dirs(1);
-    /* (the pads' own buttons: the keyboard's fire keys share B's slot, and
-     * Alt shouldn't be "back" here - the keyboard has Enter and Esc) */
-    const uint32_t u = usb_pads_buttons(0) | (u2 & ~(A8U_START | A8U_SELECT));
-    if (u2 & A8U_UP)    b |= A8M_UP;
-    if (u2 & A8U_DOWN)  b |= A8M_DOWN;
-    if (u2 & A8U_LEFT)  b |= A8M_LEFT;
-    if (u2 & A8U_RIGHT) b |= A8M_RIGHT;
-    if (u2 & A8U_START) b |= A8M_OK;
-    const bool k_back = usb_pads_keyboard() && (usb_kbd_has(0x29) || usb_kbd_has(0x2A));
-    if (u & A8U_A) b |= A8M_OK;
-    if (((u & A8U_B) && !(u & A8U_A)) || k_back) { b &= ~A8M_OK; b |= A8M_BACK; }
-    if (u & A8U_X) b |= A8M_GREEN;
-    if (usb_pads_keyboard() && (usb_kbd_has(0x28) || usb_kbd_has(0x58))) b |= A8M_OK;
+    b = menu_usb(b);
 #else
     if (low(PIN_GREEN)) b |= A8M_GREEN;
 #endif
     return menu_sound(b);
 }
 #else
+/* (The XL PCB too: its device buttons through hw_low - alone, a USB pad's
+ * buttons are read the Fruit Jam's way by menu_usb; its D-pad / stick and
+ * the serial monitor's arrows come in through five_way.) */
 uint8_t a8_input_menu(void) {
+#ifdef PICO_XL
+    serial_poll();
+    a8_input_usb_task();
+    usb_in_game = false;                     /* a pad's analog stick: directions here */
+#endif
     uint8_t b = 0;
     ports_poll();
     /* left / right change values in Settings: the Joy-Con needs a firm push */
     uint8_t d = port_dirs(0, MENU_EDGE, MENU_EDGE_POS) | joycon_read(nullptr, nullptr, MENU_JOY_DEAD_X) | five_way();
-    if ((d & A8_UP)   || low(PIN_SIDE_UP))   b |= A8M_UP;
-    if ((d & A8_DOWN) || low(PIN_SIDE_DOWN)) b |= A8M_DOWN;
+    if ((d & A8_UP)   || hw_low(PIN_SIDE_UP))   b |= A8M_UP;
+    if ((d & A8_DOWN) || hw_low(PIN_SIDE_DOWN)) b |= A8M_DOWN;
     if (d & A8_LEFT)  b |= A8M_LEFT;
     if (d & A8_RIGHT) b |= A8M_RIGHT;
-    if (port_fire(0) || low(PIN_RED) || low(PIN_CLICK) || low(PIN_START) ||
-        (PIN_RETURN != PIN_SIDE_DOWN && low(PIN_RETURN))) b |= A8M_OK;    /* Duo: the 5-way's press */
-    if (low(PIN_MENU)) b |= A8M_BACK;
-    if (low(PIN_SELECT)) b |= A8M_ALT;
-    if (low(PIN_GREEN)) b |= A8M_GREEN;
+    if (port_fire(0) || hw_low(PIN_RED) || hw_low(PIN_CLICK) || hw_low(PIN_START) ||
+        (PIN_RETURN != PIN_SIDE_DOWN && hw_low(PIN_RETURN))) b |= A8M_OK;    /* Duo: the 5-way's press */
+    if (hw_low(PIN_MENU)) b |= A8M_BACK;
+    if (hw_low(PIN_SELECT)) b |= A8M_ALT;
+    if (hw_low(PIN_GREEN)) b |= A8M_GREEN;
+#ifdef PICO_XL
+    if (vpin_down(VP_FIRE)) b |= A8M_OK;     /* the serial monitor's space */
+    if (vpin_down(VP_SELECT)) b |= A8M_ALT;
+    if (port_fire(1)) b |= A8M_OK;           /* (a joystick on port 2 too) */
+    {   /* the pads' Start + Select / the keyboard's F12: back, as in a game */
+        const uint32_t u = usb_pads_buttons(0);
+        if (((u & A8U_START) && (u & A8U_SELECT)) || (usb_kbd_buttons() & A8U_MENU)) b |= A8M_BACK;
+        else if (u & A8U_START) b |= A8M_OK;
+        else if (u & A8U_SELECT) b |= A8M_ALT;
+    }
+    b = menu_usb(b);
+#endif
     return menu_sound(b);
 }
 

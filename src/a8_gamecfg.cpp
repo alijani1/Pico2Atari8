@@ -58,7 +58,7 @@ static const uint8_t CHOICES_5200[] = { A8_ACT_FIRE, A8_ACT_TOP_FIRE, AKEY_5200_
 #ifdef PICO_DUO
 static const char *const SLOT_NAMES[A8_GB_COUNT] = { "Red", "Green", "Yellow", "5-way press",
                                                      "Left side", "Right side", "Blue" };
-#elif defined(PICO_FRUITJAM)
+#elif defined(PICO_FRUITJAM) && !defined(PICO_XL)   /* (the XL: the device's names) */
 /* the USB pad's buttons (A also the Fruit Jam's button 1) */
 static const char *const SLOT_NAMES[A8_GB_COUNT] = { "Pad B / Button 1", "Pad A", "Pad X", "Click",
                                                      "Pad L", "Pad R", "Pad Y" };

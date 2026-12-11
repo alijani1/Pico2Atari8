@@ -13,6 +13,9 @@
  * PICO_FRUITJAM   (with PICO_STANDALONE) Adafruit Fruit Jam, the headless
  *                 sound test (I2S to its TLV320DAC3100, no display):
  *                 built-in profile, no ARCADE.INI.
+ * PICO_XL         (with PICO_FRUITJAM, chain-booted) Duo Ultimate XL PCB:
+ *                 the Fruit Jam's chip-side parts (HDMI, codec, USB host),
+ *                 its own board (xl_board.h): built-in XL profile.
  * (PicoCartReader keeps its fixed PCA9539 expander wiring — not table-driven.)
  *
  * All buttons/directions are active LOW with the internal pull-up (switch to
@@ -27,8 +30,10 @@
 /* Chain-booted by an iCode host firmware (GameAdapterRGBPico include/arcade.hpp):
  * the host passes volume/orientation and the ROM drive location, and gets
  * them back on exit. */
-#if defined(PICO_QUAD) || defined(PICO_5200) || (defined(PICO_DUO) && !defined(PICO_STANDALONE))
-#  define PICO_HOSTED 1   /* (PICO_DUO without PICO_STANDALONE: the Duo firmware 2.3+) */
+#if defined(PICO_QUAD) || defined(PICO_5200) || (defined(PICO_DUO) && !defined(PICO_STANDALONE)) || \
+    defined(PICO_XL)
+#  define PICO_HOSTED 1   /* (PICO_DUO without PICO_STANDALONE: the Duo firmware 2.3+;
+                             PICO_XL: the Duo Ultimate XL PCB's) */
 #endif
 #if defined(PICO_HOSTED) || defined(PICO_STANDALONE)
 #  define PICO_BOARD_TABLE 1

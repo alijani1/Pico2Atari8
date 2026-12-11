@@ -253,3 +253,24 @@ one block above the firmware (`FIRMWARE_LIMITS` `0x800000`):
 
 Both images use the 160x80 panel code of the `duo_tiny` test builds,
 hosted: the Duo passes volume and the drive location, and they return to it.
+
+## Duo Ultimate XL PCB (MODEL_DUO_XL, XL_PCB)
+
+16 MB flash, no PSRAM. The same block above the adapter firmware as the
+Duo, with 768 KB slots (the XL images carry HDMI, the codec and the USB
+host):
+
+| Physical | Size | Use |
+|---|---|---|
+| `0x000000 .. 0x7FFFFF` | 8 MB | Game Adapter firmware |
+| `0x800000 .. 0x81FFFF` | 128 KB | Pico2Atari8 unzip area |
+| `0x820000 .. 0x8DFFFF` | 768 KB | Atari 8-bit slot (`duo_xl` env; window offset to the drive `0x1E0000`) |
+| `0x8E0000 .. 0x99FFFF` | 768 KB | arcade slot (Pico2Arcade's XL build) |
+| `0x9A0000 .. 0x9A0FFF` | 4 KB | Pico2Atari8 settings |
+| `0x9FF000 .. 0x9FFFFF` | 4 KB | arcade high scores |
+| `0xA00000 .. 0xAFFFFF` | 1 MB | ARCADE ROMS drive (FAT12, shared with the arcade) |
+
+Chain-booted as on the Duo (`HANDOFF_ATARI8_MAGIC`, scratch[1] volume,
+scratch[0] / [2] / [3] the drive's place - the `duo_xl` env's fallbacks are
+the values above). The unzip area and the settings sector are in one 4 MB
+block (`0x800000`), as `a8_flash.cpp` needs.

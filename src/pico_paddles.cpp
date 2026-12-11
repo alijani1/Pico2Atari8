@@ -22,16 +22,17 @@
  */
 #include "pico_paddles.h"
 
-#if defined(PICO_QUAD) || defined(PICO_DUO)
+#if defined(PICO_QUAD) || defined(PICO_DUO) || defined(PICO_XL)
 
 #include <Arduino.h>
 #include "hardware/pio.h"
 #include "hardware/gpio.h"
 #include "hardware/sync.h"
+#include "hardware/clocks.h"
 #include "a8_display.h"
 #include "a8_settings.h"
 
-#ifdef PICO_DUO
+#if defined(PICO_DUO) || defined(PICO_XL)   /* (the XL PCB: adapter data/duoxlpcb.json) */
 static const uint8_t RC_PINS[4] = { 40, 41, 42, 43 };   /* p1 A, p1 B, p2 A, p2 B */
 #else
 static const uint8_t RC_PINS[4] = { 42, 43, 40, 41 };   /* p1 A, p1 B, p2 A, p2 B */
@@ -60,9 +61,12 @@ static Port ports[2];
 
 static bool rc_pio_init(void) {
     PIO candidates[] = {
-#if NUM_PIOS > 2
+#if NUM_PIOS > 2 && !defined(PICO_XL)
         pio2,                        /* the only PIO that reaches GPIO 40-43 */
 #endif
+        /* (the XL PCB: pio2 is the USB host's, at GPIO base 0 for D+ 1 - a
+         * base of 16 there would cut it off; so pio0 / pio1 at base 16,
+         * taken before the I2S sound claims one) */
         pio0, pio1 };
     for (PIO pio : candidates) {
 #if PICO_PIO_USE_GPIO_BASE
@@ -89,7 +93,12 @@ static void rc_park(void) {                 /* OUTPUT LOW: drain the caps */
 
 /* Release the caps and start the four counters together. */
 static void rc_start(void) {
+#ifdef PICO_XL
+    /* (clk_sys is the HDMI driver's 240 MHz there, not F_CPU's 150) */
+    float div = (float)clock_get_hz(clk_sys) / RC_PIO_HZ;
+#else
     float div = (float)F_CPU / RC_PIO_HZ;
+#endif
     uint32_t mask = 0;
     for (int i = 0; i < 4; i++) {
         pio_sm_config c = pio_get_default_sm_config();
