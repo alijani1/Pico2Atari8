@@ -187,6 +187,7 @@ static void __not_in_flash_func(ov_glyph)(int x, int y, const uint8_t *g) {
  * keys, blue cursor, white text. */
 static const int OSK_CELL_W = SCR_W / A8_OSK_COLS, OSK_CELL_H = 20;
 static const uint8_t OSK_FRAME = 0x00, OSK_KEY = 0x04, OSK_CURSOR = 0x96, OSK_TEXT = 0x0F;
+static const uint8_t OSK_CTRL_ON = 0xC6;   /* CTRL waiting for a key: green */
 
 static void __not_in_flash_func(draw_osk)(void) {
     const int rows = a8_osk_rows(), OSK_Y = SCR_H - rows * OSK_CELL_H - 2;
@@ -200,7 +201,8 @@ static void __not_in_flash_func(draw_osk)(void) {
         for (int i = 0; i < n; i++) {
             int x0 = col * OSK_CELL_W + 1, w = keys[i].span * OSK_CELL_W - 2;
             int y0 = OSK_Y + r * OSK_CELL_H + 1, h = OSK_CELL_H - 2;
-            uint8_t face = (r == cr && i == ci) ? OSK_CURSOR : OSK_KEY;
+            uint8_t face = (r == cr && i == ci) ? OSK_CURSOR
+                         : (keys[i].code == A8_OSK_CTRL && a8_osk_ctrl()) ? OSK_CTRL_ON : OSK_KEY;
             for (int y = y0; y < y0 + h; y++) memset(frame8 + y * SCR_W + x0, face, w);
             const char *t = keys[i].label;
             int len = (int)strlen(t), scale = len == 1 ? 2 : 1;
@@ -294,8 +296,10 @@ static void __not_in_flash_func(tiny_osk)(void) {
         const A8Key *keys = a8_osk_row(r, &n);
         for (int i = 0; i < n; i++) {
             int x0 = col * TOSK_CELL_W, w = keys[i].span * TOSK_CELL_W - 1;
-            tiny_fill(x0, y0, w, TOSK_CELL_H - 1, pal565[(r == cr && i == ci) ? OSK_CURSOR : OSK_KEY]);
-            const char *t = keys[i].label;
+            const bool ctrl_on = keys[i].code == A8_OSK_CTRL && a8_osk_ctrl();
+            tiny_fill(x0, y0, w, TOSK_CELL_H - 1,
+                      pal565[(r == cr && i == ci) ? OSK_CURSOR : ctrl_on ? OSK_CTRL_ON : OSK_KEY]);
+            const char *t = keys[i].code == A8_OSK_CTRL ? "CT" : keys[i].label;   /* (a 16 px key) */
             int len = (int)strlen(t), adv = len * 6 - 1 <= w - 2 ? 6 : 5;
             int tw = len * adv - (adv - 5);
             tiny_text(x0 + (w - tw + 1) / 2, y0 + 2, t, pal565[OSK_TEXT], adv);
@@ -339,9 +343,20 @@ static void fps_tick(void) {
  * runs): every clear missed x 240-319, and leftovers showed there (bytes of
  * the game zips the list peeks into, a8_menu.cpp's scratch use). So the
  * canvas takes its real size. */
+/* The canvas's pixels lent out (a8_display_scratch: a zip read and looked
+ * into while the game list is made, the settings sector, a game's unzip):
+ * not shown meanwhile - HDMI black, the LCD left as it is - until the canvas
+ * is filled whole again (a screen's fillScreen, below) or a game's paused
+ * picture goes in (a8_display_stop). They were shown: a garbled screen
+ * before the game list, at start-up and after a game (Duo XL, 2026-12-13). */
+static volatile bool scratch_busy = false;
 class A8Canvas : public TFT_eSprite {
 public:
     explicit A8Canvas(TFT_eSPI *parent) : TFT_eSprite(parent) {}
+    void fillRect(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t color) override {
+        TFT_eSprite::fillRect(x, y, w, h, color);
+        if (x <= 0 && y <= 0 && x + w >= SCR_W && y + h >= SCR_H) { __dmb(); scratch_busy = false; }
+    }
     void set_screen_size(int32_t w, int32_t h) {
         _init_width = _width = w;
         _init_height = _height = h;
@@ -355,6 +370,11 @@ TFT_eSPI &a8_tft(void) { return tft; }
 
 uint8_t *a8_display_scratch(size_t *size) {
 #ifdef A8_HDMI
+    scratch_busy = true;                 /* (not shown until filled again, above) */
+    __dmb();
+#ifdef A8_LCD_MIRROR
+    { extern void a8_display_lcd_wait_idle(void); a8_display_lcd_wait_idle(); }   /* (no push reading it half-way) */
+#endif
     *size = SCR_W * SCR_H;
 #else
     *size = sizeof(frame8);
@@ -983,7 +1003,7 @@ static void __not_in_flash_func(hdmi_line)(uint32_t v_scanline, uint32_t active_
     const int words = out_words, pad = (words - SCR_W) / 2;
     const int r = ((int)active_line - (out_lines - 2 * SCR_H) / 2) >> 1;
     const uint32_t black = hdmi_pal[HDMI_BLACK];        /* index 0: black in both palettes */
-    if (r < 0 || r >= SCR_H) {
+    if (r < 0 || r >= SCR_H || (!hdmi_game && scratch_busy)) {   /* (scratch_busy: the canvas lent out) */
         for (int x = 0; x < words; x++) dst[x] = black;
         return;
     }
@@ -1203,10 +1223,17 @@ static void __not_in_flash_func(lcd_push)(bool game) {
  * frame code). */
 static void lcd_menu_poll(void) {
     if (!lcd_ready || hdmi_game) return;
+    if (scratch_busy) { lcd_redraw = true; return; }   /* (the canvas lent out: all of it once it's back) */
     uint32_t now = millis();
     if (now - lcd_menu_at < 20) return;
     lcd_menu_at = now;
     lcd_push(false);
+}
+
+/* Core 0 (a8_display_scratch): a menu push in progress finished - it reads
+ * the canvas - before the canvas is lent out. */
+void a8_display_lcd_wait_idle(void) {
+    for (uint32_t t0 = millis(); lcd_busy && millis() - t0 < 200; ) tight_loop_contents();
 }
 
 /* Core 0, before every reboot (pico_handoff.cpp): no more pushes, the one
@@ -1286,6 +1313,8 @@ void a8_display_stop(void) {
     for (int y = 0; y < SCR_H; y++)
         for (int x = 0; x < SCR_W; x++)
             frame8[y * SCR_W + x] = atari332[src[y * Screen_WIDTH + x]];
+    scratch_busy = false;                /* (the canvas holds a picture again) */
+    __dmb();
     hdmi_game = false;
     hdmi_pal_332();
 #ifdef A8_LCD_MIRROR
@@ -1341,7 +1370,8 @@ static void hdmi_draw_osk(void) {
         for (int i = 0; i < n; i++) {
             int x0 = col * OSK_CELL_W + 1, w = keys[i].span * OSK_CELL_W - 2;
             int y0 = 1, h = OSK_CELL_H - 2;                 /* in the strip */
-            uint8_t face = (r == cr && i == ci) ? OSK_CURSOR : OSK_KEY;
+            uint8_t face = (r == cr && i == ci) ? OSK_CURSOR
+                         : (keys[i].code == A8_OSK_CTRL && a8_osk_ctrl()) ? OSK_CTRL_ON : OSK_KEY;
             for (int y = y0; y < y0 + h; y++) memset(osk_strip + y * SCR_W + x0, face, w);
             const char *t = keys[i].label;
             int len = (int)strlen(t), scale = len == 1 ? 2 : 1;
@@ -1364,6 +1394,7 @@ static uint32_t osk_signature(void) {
     a8_osk_cursor(&cr, &ci);
     h = (h ^ (uint32_t)rows) * 16777619u;
     h = (h ^ (uint32_t)(cr * 64 + ci)) * 16777619u;
+    h = (h ^ (uint32_t)a8_osk_ctrl()) * 16777619u;     /* (CTRL waiting: green) */
     for (int r = 0; r < rows; r++) {
         int n;
         const A8Key *keys = a8_osk_row(r, &n);
