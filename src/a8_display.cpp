@@ -164,6 +164,9 @@ void a8_display_toast(const char *text) {
 
 static const uint8_t OV_BG = 0x00, OV_FG = 0x0F;       /* Atari black / white */
 static const int OV_SCALE = 2, OV_CHAR_W = 6 * OV_SCALE, OV_H = 7 * OV_SCALE + 4;
+/* (the FPS box at single size since 2026-12-13: at twice size it was more
+ * than it needs in the corner; the toast keeps twice size) */
+static const int FPS_SCALE = 1, FPS_CHAR_W = 6 * FPS_SCALE, FPS_H = 7 * FPS_SCALE + 4;
 
 static void __not_in_flash_func(ov_glyph_s)(int x, int y, const uint8_t *g, int scale, uint8_t colour) {
     for (int r = 0; r < 7; r++)
@@ -229,13 +232,13 @@ static void __not_in_flash_func(draw_fps)(void) {
     int e = fps_emu > 99 ? 99 : fps_emu, s = fps_scr > 99 ? 99 : fps_scr;
     txt[0] = 'E'; txt[1] = '0' + e / 10; txt[2] = '0' + e % 10; txt[3] = ' ';
     txt[4] = 'S'; txt[5] = '0' + s / 10; txt[6] = '0' + s % 10; txt[7] = 0;
-    const int n = 7, w = n * OV_CHAR_W + 2;
+    const int n = 7, w = n * FPS_CHAR_W + 2;
     const int x0 = SCR_W - w - 2, y0 = 2;
-    for (int y = y0; y < y0 + OV_H; y++) memset(frame8 + y * SCR_W + x0, OV_BG, w);
+    for (int y = y0; y < y0 + FPS_H; y++) memset(frame8 + y * SCR_W + x0, OV_BG, w);
     for (int i = 0; i < n; i++) {
         const uint8_t *g = txt[i] == 'E' ? GLYPH_E : txt[i] == 'S' ? GLYPH_S :
                            (txt[i] >= '0' && txt[i] <= '9') ? GLYPH_DIGIT[txt[i] - '0'] : nullptr;
-        if (g) ov_glyph(x0 + 2 + i * OV_CHAR_W, y0 + 2, g);
+        if (g) ov_glyph_s(x0 + 2 + i * FPS_CHAR_W, y0 + 2, g, FPS_SCALE, OV_FG);
     }
 }
 
@@ -1394,7 +1397,7 @@ static void hdmi_compose(void) {
     }
     const int mode = a8_settings_scale_now();   /* the game's own, or Settings > Scale */
     const bool toast = toast_until && (int32_t)(toast_until - millis()) > 0;
-    const int top = (fps_on || toast) ? OV_H + 2 : 0;
+    const int top = toast ? OV_H + 2 : fps_on ? FPS_H + 2 : 0;
     const bool osk = a8_osk_is_open();
     const int bottom = osk ? SCR_H - a8_osk_rows() * OSK_CELL_H - 4 : SCR_H;
 
@@ -1402,7 +1405,7 @@ static void hdmi_compose(void) {
      * place them: OV_H rows from y 2; the toast from x 2, FPS to SCR_W - 2) */
     const int box_y0 = 2, box_y1 = 2 + OV_H;
     const int toast_x1 = toast ? 2 + (int)strlen(toast_text) * OV_CHAR_W + 2 : 0;
-    const int fps_x0 = fps_on ? SCR_W - (7 * OV_CHAR_W + 2) - 2 : SCR_W;
+    const int fps_x0 = fps_on ? SCR_W - (7 * FPS_CHAR_W + 2) - 2 : SCR_W;
     for (int y = 0; y < top; y++) {
         uint8_t *d = frame8 + y * SCR_W;
         hdmi_scaled_row(y, mode, line);
@@ -1410,6 +1413,7 @@ static void hdmi_compose(void) {
         if (toast) memcpy(d, line, 2);                       /* left of the toast */
         memcpy(d + toast_x1, line + toast_x1, fps_x0 - toast_x1);   /* between */
         if (fps_on) memcpy(d + SCR_W - 2, line + SCR_W - 2, 2);     /* right of FPS */
+        if (fps_on && y >= 2 + FPS_H) memcpy(d + fps_x0, line + fps_x0, SCR_W - 2 - fps_x0);   /* under FPS (shorter than a toast) */
     }
     const int fps_now = fps_emu * 100 + fps_scr;
     if (fps_on && (fps_now != fps_shown || last_top == 0)) { draw_fps(); fps_shown = fps_now; }

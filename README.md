@@ -41,12 +41,12 @@ is restarted on an 800 (OS-B if the file is there); files named with
 `-osb` or `(OS-B)` start on the 800 straight away. If it crashes there too,
 the screen says so and MENU goes back to the list.
 
-**Keyboard.** Tap MENU (or press Blue, its default) in a game and an on-screen
+**Keyboard.** Press Blue (its default; on the Fruit Jam, tap button 3) in a game and an on-screen
 keyboard with most of the Atari's keys (0-9, A-Z, ; , . / - =, ESC, DEL,
 SPACE, RETURN, and RST: the Atari's RESET key) opens over the bottom of the picture, and the game pauses.
 The stick (or Joy-Con) moves the cursor; fire types the key: the game runs
 while fire holds it down (and a few frames after), then pauses again. A
-tap of MENU (or Blue) closes the keyboard and the game carries on.
+press of Blue (or a tap of MENU) closes the keyboard and the game carries on.
 
 **Disk drive off.** Some disk games refuse to start while a drive answers
 (this Shamus disk reboots on START if any drive replies to a status
@@ -94,7 +94,7 @@ DRV; the game waits). Changes are remembered for that game (up to 300 games).
 | Disk drive 1 | On / Off after load (disk games and zips): for the few disk games that won't start while a drive answers - the drive switches off by itself 1.5 s after the game stops reading the disk (DRIVE OFF shows). Changed during a game, it applies at once. Replaces the keyboard's DRV key |
 | Reset to defaults | the buttons and the thumbstick back to the table below (not Volume / Sound: those are for every game) |
 
-START, SELECT, MENU (tap: keyboard, hold: the game list) and the sticks always stay as they are. Values
+START, SELECT, MENU (tap: the next Scale mode, hold: the game list) and the sticks always stay as they are. Values
 that differ from the defaults show in orange. A game that isn't on its
 defaults shows **PADDLE MODE** or **CUSTOM KEYS** for a moment when it
 starts. Red and the click always type on the on-screen keyboard, whatever
@@ -147,7 +147,7 @@ Pico2Arcade, comes with the Quad release, and shares its ARCADE ROMS drive.
 | Paddles (ports 1–2) | | the four paddles (pots 0–3), for Kaboom!, Super Breakout and the like; plugging them in shows PADDLES 1 / 2 IN. Turn each one fully right once so it learns its end; 1–228 spans about half the turn, as on a real Atari (Settings > Paddle sensitivity) |
 | Red | play | fire 1 |
 | Blue | | on-screen keyboard (by default; Game Settings can change it) |
-| MENU | | tap: on-screen keyboard, open / close - the game pauses, fire types a key (Settings > Keyboard); its gear key opens Game Settings. Hold 1 s: back to the game list |
+| MENU | | tap: the next Scale mode, shown top-left and kept for the game (with the keyboard open: closes it). Hold 1 s: back to the game list |
 | Yellow | | nothing (Game Settings can change it; SPACE is on the keyboard) |
 | Green | this game's Game Settings | fire 1, like Red (Game Settings can change it; OPTION is on the keyboard) |
 | START / SELECT | START = play; SELECT = play on the other machine (400/800: four joysticks, OS-B) | START / SELECT |
@@ -324,7 +324,7 @@ the host is silent and didn't wake properly, so it reconnects instead
 | D-pad | joystick 1 | move |
 | B, A, X, Y, L, R | Game Settings' slots, mapped per game (default: B, A fire - in a 5200 game B the bottom fire, A the top; X OPTION; Y on-screen keyboard; L SPACE; R RETURN) | A OK, B back, X Game Settings |
 | Select / Start | SELECT / START | |
-| Start + Select | MENU (tap: keyboard, hold: the game list) | |
+| Start + Select | MENU (tap: the next Scale mode - the Fruit Jam: keyboard; hold: the game list) | |
 
 A second pad is player 2: its D-pad is joystick 2 (a 5200 game: controller
 2), its buttons go through the same per-game map (fire to joystick 2, keys

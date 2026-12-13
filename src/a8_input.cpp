@@ -54,7 +54,8 @@
  *   Joy-Con stick     also joystick 1; its click = fire 1 (as the Quad)
  *   Red, Green, Yellow, Blue, side buttons: Game Settings' slots (as the Quad)
  *   Black / White     START / SELECT (as the Duo)
- *   MENU              tap: on-screen keyboard; hold 1 s: the game list
+ *   MENU              tap: the next Scale mode (as Pico2Arcade's MENU tap;
+ *                     the keyboard is Blue's); hold 1 s: the game list
  *   USB pads          their D-pad / stick joystick 1 (through the "5-way"
  *                     slot here, PIN_5WAY), B A X Y L R the slots Red Green
  *                     Yellow Blue side L side R, Start / Select START /
@@ -1160,11 +1161,28 @@ bool a8_input_frame(void) {
      * Settings > Scale.) */
     bool m = low(PIN_MENU);
     if (!m) {
+        /* (2026-12-13: a tap is the next Scale mode again, shown as a
+         * toast, as Pico2Arcade's MENU tap steps its Width - the keyboard
+         * is Blue's (Game Settings: Keyboard, its default); with the
+         * keyboard open a tap still closes it) */
         if (menu_seen_up && menu_down && millis() - menu_since < 1000) {
-            if (a8_osk_is_open()) a8_osk_close();
-            else a8_osk_open();
-            Serial.printf("[input] MENU tap (%lu ms): keyboard %s\n",
-                          (unsigned long)(millis() - menu_since), a8_osk_is_open() ? "open" : "closed");
+#if defined(PICO_FRUITJAM) && !defined(PICO_XL)
+            if (true) {                    /* (the Fruit Jam: no Blue - its tap stays the keyboard) */
+                if (a8_osk_is_open()) a8_osk_close();
+                else a8_osk_open();
+                Serial.printf("[input] MENU tap (%lu ms): keyboard %s\n",
+                              (unsigned long)(millis() - menu_since), a8_osk_is_open() ? "open" : "closed");
+            } else
+#endif
+            if (a8_osk_is_open()) {
+                a8_osk_close();
+                Serial.printf("[input] MENU tap (%lu ms): keyboard closed\n", (unsigned long)(millis() - menu_since));
+            } else {
+                a8_settings_next_scale();
+                a8_display_toast(a8_screen_scale_names[a8_settings_scale_now()]);
+                Serial.printf("[input] MENU tap (%lu ms): scale %s\n", (unsigned long)(millis() - menu_since),
+                              a8_screen_scale_names[a8_settings_scale_now()]);
+            }
         }
         menu_seen_up = true; menu_down = false; return false;
     }
