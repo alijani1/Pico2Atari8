@@ -258,12 +258,19 @@ static int8_t axis_dir(const JoyAxis &a, int v, int dead_pct = 30) {
  * A8_POT_NONE inside it; dead zones are for the menus and the keyboard,
  * which use the directions, joycon_read's dead_x_pct.) */
 static const int POT_MIN = 6, POT_CENTRE = 114, POT_MAX = 220;
+/* (2026-12-13: from the rest position, each side by its own travel - not
+ * from the middle of the travel, axis_centre: the Duo XL's Joy-Con goes
+ * further one way than the other, its middle 19 pots off its rest, so at
+ * rest it read 133 instead of 114 - always "pushed" (the USB D-pad then
+ * never steered a 5200 game) and the game's stick pulled right / down.
+ * Each side's travel once it has gone well that way, else the nominal.) */
 static int16_t axis_pot(const JoyAxis &a, int v) {
-    int centre, half;
-    axis_centre(a, &centre, &half);
+    const int centre = a.first;
+    const int lo_half = a.first - a.lo >= NOMINAL_HALF * 6 / 10 ? a.first - a.lo : NOMINAL_HALF;
+    const int hi_half = a.hi - a.first >= NOMINAL_HALF * 6 / 10 ? a.hi - a.first : NOMINAL_HALF;
     int d = v - centre;
-    int p = d > 0 ? POT_CENTRE + d * (POT_MAX - POT_CENTRE) / half
-                  : POT_CENTRE + d * (POT_CENTRE - POT_MIN) / half;
+    int p = d > 0 ? POT_CENTRE + d * (POT_MAX - POT_CENTRE) / hi_half
+                  : POT_CENTRE + d * (POT_CENTRE - POT_MIN) / lo_half;
     if (p < POT_MIN) p = POT_MIN;
     if (p > POT_MAX) p = POT_MAX;
     return (int16_t)p;
@@ -904,7 +911,13 @@ bool a8_input_frame(void) {
 #else
         const bool usb_stick = false;
 #endif
-        bool pushed = jx < 114 - 16 || jx > 114 + 16 || jy < 114 - 16 || jy > 114 + 16;
+        /* (the takeover past 30 pots, ~28 % of a side, since 2026-12-13 - was
+         * 16: a resting Joy-Con a few pots off its centre must never hold
+         * the D-pad off. Only who steers: once the Joy-Con steers, all of
+         * its movement goes to the game, no dead zone. Paddle games take the
+         * Joy-Con elsewhere, joycon_paddle.) */
+        static const int TAKEOVER = 30;
+        bool pushed = jx < 114 - TAKEOVER || jx > 114 + TAKEOVER || jy < 114 - TAKEOVER || jy > 114 + TAKEOVER;
         bool c1_rests = (in.pot[0] == A8_POT_NONE || in.pot[0] == 114) &&
                         (in.pot[1] == A8_POT_NONE || in.pot[1] == 114);
         bool other_steers = !c1_rests || (in.stick[0] & (A8_UP | A8_DOWN | A8_LEFT | A8_RIGHT));
