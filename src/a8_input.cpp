@@ -915,6 +915,19 @@ bool a8_input_frame(void) {
             in.pot[0] = jx;
             in.pot[1] = jy;
         }
+        /* A digital direction (a USB pad's D-pad - PIN_5WAY -, a joystick on
+         * port 1) while the analog stick rests: the stick's pots at its edges
+         * that way, centre on the other axis. input.c reads the directions
+         * only while both pots are exactly 114, and a pot that isn't there
+         * never is - a USB pad's own analog stick at rest a few counts off,
+         * a 5200 controller seen on the DB9 ports: the D-pad did nothing in
+         * 5200 games on the Duo XL (2026-12-13; the Joy-Con, an analog
+         * stick, worked). */
+        if (!joy_steers && (in.stick[0] & (A8_UP | A8_DOWN | A8_LEFT | A8_RIGHT))) {
+            const uint8_t d = in.stick[0];
+            in.pot[0] = (d & A8_LEFT) ? POT_MIN : (d & A8_RIGHT) ? POT_MAX : POT_CENTRE;
+            in.pot[1] = (d & A8_UP) ? POT_MIN : (d & A8_DOWN) ? POT_MAX : POT_CENTRE;
+        }
         /* Game Settings > Horizontal center: controller 1's stick x, moved
          * (+ = right) - at rest too, where the core would read 114. Not
          * while a direction is held without an analog value (the Duo's
@@ -1037,6 +1050,16 @@ bool a8_input_frame(void) {
         else d2 |= usb_stick_dirs(1);
         in.stick[1] |= d2;
         if (d2 && is5200 && in.pot[2] == A8_POT_NONE) in.pot[2] = in.pot[3] = A8_POT_NONE;
+        /* (a 5200 game: controller 2's D-pad as its stick's edges, as pad 1's
+         * above - unless its analog stick is pushed) */
+        if (d2 && is5200) {
+            const bool pushed2 = usb_pots(1, &x2, &y2) &&
+                                 (x2 < 114 - 16 || x2 > 114 + 16 || y2 < 114 - 16 || y2 > 114 + 16);
+            if (!pushed2) {
+                in.pot[2] = (d2 & A8_LEFT) ? POT_MIN : (d2 & A8_RIGHT) ? POT_MAX : POT_CENTRE;
+                in.pot[3] = (d2 & A8_UP) ? POT_MIN : (d2 & A8_DOWN) ? POT_MAX : POT_CENTRE;
+            }
+        }
         const uint32_t slots = usb_slots(p2);
         for (int slot = 0; slot < A8_GB_COUNT; slot++) {
             if (!(slots & (1u << slot))) continue;
