@@ -26,6 +26,9 @@ void a8_display_report(void);
  * line interrupt came too late, the display re-syncs) since start, and the
  * longest time between two lines (us) since the last call. */
 void a8_display_hdmi_health(uint32_t *restarts, uint32_t *gap_max_us);
+#ifdef PICO_XL
+void a8_display_xl_watch(void);         /* core 1: HDMI stream restarts on the debug UART */
+#endif
 #ifdef A8_HDMI_AUDIO
 /* Sound over HDMI on / off (restarts the output); false if the mode has
  * no room for it. On: whether it is; gaps: silence packets the driver had

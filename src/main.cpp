@@ -437,6 +437,9 @@ void setup1() {}
 void loop1() {
 #ifdef A8_HDMI
     a8_display_core1_loop();             /* starts the HDMI output, then the overlays */
+#ifdef PICO_XL
+    a8_display_xl_watch();
+#endif
 #else
     if (g_emulating) a8_display_core1_loop();
 #endif

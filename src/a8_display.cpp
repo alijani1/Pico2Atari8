@@ -642,6 +642,117 @@ static pimoroni::DVHSTX hdmi;                           /* claims DMA channels 0
  * each start, as the adapter does (GameAdapterRGBPico hdmi_out.cpp,
  * keep_running_during_flash_writes). Swapping the pointer while the
  * interrupt runs is safe: one word, and both copies are the same. */
+#ifdef PICO_XL
+/* ---- Duo XL: what Pico2Arcade's [env:duo_xl] found (2026-12-11 .. 13) -----
+ * DMA first on the bus: in a game both cores hammer SRAM and the HSTX's DMA,
+ * round-robin with them, can fall behind the HSTX FIFO. dvhstx doesn't set
+ * the bus priority (PicoDVI does, for this). The other DMA users - the LCD's
+ * SPI, I2S - are a few MB/s. (Pico2Arcade 4645a99.)
+ * The HSTX pads (GPIO 12-19) at 8 mA, slow slew: dvhstx leaves 4 mA, and at
+ * 4 mA the TV lost the picture several times a game on a 5 m cable; at 8 or
+ * 12 mA about once (the rest was interrupts held off, below). 8 mA slow: the
+ * gentler edges of the two. (Pico2Arcade 04a676f.) */
+#include "hardware/structs/bus_ctrl.h"
+#ifndef XL_HSTX_DRIVE_MA
+#define XL_HSTX_DRIVE_MA 8
+#endif
+#ifndef XL_HSTX_SLEW_FAST
+#define XL_HSTX_SLEW_FAST 0
+#endif
+static void xl_irq_wrap(void);
+/* Core 1, after each hdmi.init. */
+static void xl_hdmi_tune(void) {
+    bus_ctrl_hw->priority = BUSCTRL_BUS_PRIORITY_DMA_W_BITS | BUSCTRL_BUS_PRIORITY_DMA_R_BITS;
+    for (int i = 12; i <= 19; ++i) {
+        gpio_set_drive_strength(i, XL_HSTX_DRIVE_MA >= 12 ? GPIO_DRIVE_STRENGTH_12MA :
+                                   XL_HSTX_DRIVE_MA >= 8 ? GPIO_DRIVE_STRENGTH_8MA : GPIO_DRIVE_STRENGTH_4MA);
+        gpio_set_slew_rate(i, XL_HSTX_SLEW_FAST ? GPIO_SLEW_RATE_FAST : GPIO_SLEW_RATE_SLOW);
+    }
+    xl_irq_wrap();
+}
+
+/* The blank-outs' cause in Pico2Arcade: dvhstx restarts its stream (DMA
+ * aborted, the HSTX reset, the frame begun again mid-way) when its DMA
+ * interrupt comes too late. With HDMI sound each active line is 2 transfers
+ * (the header with its data island, then the pixels) of its 4 channels:
+ * ~40 us of slack, ~63 us without sound. The frame count per second stays
+ * ~60 through a restart, so it can't show one; a frame's length can. Here
+ * each frame is timed from its first picture line (hdmi_line): one off by
+ * more than XL_ODD_US from the one before = a restart (or a mode change).
+ * What held the interrupt off there: arduino-pico's malloc / calloc / free /
+ * mallinfo, which run with interrupts off on the calling core (its
+ * malloc-lock.cpp) - a sprite made and deleted every second (66 us),
+ * Serial.printf of a line over 63 characters (new[] / delete[]),
+ * rp2040.getFreeHeap() (mallinfo). Here the interrupt is core 1's: nothing
+ * periodic on core 1 may touch the heap. */
+#ifndef XL_ODD_US
+#define XL_ODD_US 100
+#endif
+static volatile uint32_t xl_odd_n = 0, xl_odd_us = 0, xl_odd_prev = 0, xl_odd_ms = 0;
+static volatile bool xl_odd_lcd = false, xl_odd_game = false;
+
+#if XL_DEBUG_UART
+/* The interrupt probe (debug UART builds): the driver's DMA_IRQ_2 handler
+ * wrapped - each entry timed from the one before (32 us at most: a blanking
+ * line); one later than XL_IRQ_LATE_US keeps where core 1 was when it got
+ * in: the stacked PC, the instruction after the one that let interrupts back
+ * on (arm-none-eabi-addr2line -e firmware.elf names it). The last 16 go in a
+ * ring, printed when a restart is seen (a8_display_xl_watch). */
+#include "hardware/irq.h"
+#ifndef XL_IRQ_LATE_US
+#define XL_IRQ_LATE_US 40
+#endif
+extern "C" { irq_handler_t xl_dma2_orig_c = nullptr; }
+static volatile uint32_t xl_irq_last = 0, xl_irq_late_n = 0, xl_irq_gap_max = 0, xl_irq_pend_max = 0;
+struct XlLate { uint32_t us, pc, lr, ms, pend; };
+static XlLate xl_late_ring[16];
+extern "C" void __not_in_flash_func(xl_irq_probe)(const uint32_t *frame) {
+    const uint32_t now = timer_hw->timerawl;
+    const uint32_t gap = now - xl_irq_last;
+    xl_irq_last = now;
+    const uint32_t pend = (uint32_t)__builtin_popcount(dma_hw->intr & ((1u << pimoroni::DVHSTX::NUM_AUDIO_CHANS) - 1));
+    if (pend > xl_irq_pend_max) xl_irq_pend_max = pend;
+    if (gap >= 100000) return;                /* (the first, or after a mode change) */
+    if (gap > xl_irq_gap_max) xl_irq_gap_max = gap;
+    if (gap > XL_IRQ_LATE_US) {
+        XlLate &e = xl_late_ring[xl_irq_late_n & 15];
+        e.us = gap;
+        e.pc = frame[6];                      /* (the exception frame: r0-r3, r12, lr, pc, xpsr) */
+        e.lr = frame[5];
+        e.ms = now / 1000;
+        e.pend = pend;
+        xl_irq_late_n++;
+    }
+}
+extern "C" __attribute__((naked, section(".time_critical.xl_dma2_wrap"))) void xl_dma2_wrap(void) {
+    __asm volatile(
+        "tst lr, #4\n\t"
+        "ite eq\n\t"
+        "mrseq r0, msp\n\t"
+        "mrsne r0, psp\n\t"
+        "push {r0, lr}\n\t"
+        "bl xl_irq_probe\n\t"
+        "pop {r0, lr}\n\t"
+        "ldr r1, =xl_dma2_orig_c\n\t"
+        "ldr r1, [r1]\n\t"
+        "bx r1\n\t"
+        ".ltorg\n\t");
+}
+static void xl_irq_wrap(void) {
+    const irq_handler_t cur = irq_get_exclusive_handler(DMA_IRQ_2);
+    if (!cur || cur == xl_dma2_wrap) return;
+    const uint32_t s = save_and_disable_interrupts();
+    irq_remove_handler(DMA_IRQ_2, cur);
+    xl_dma2_orig_c = cur;
+    irq_set_exclusive_handler(DMA_IRQ_2, xl_dma2_wrap);
+    xl_irq_last = timer_hw->timerawl - 200000;   /* (the next entry: not timed) */
+    restore_interrupts(s);
+}
+#else
+static void xl_irq_wrap(void) {}
+#endif
+#endif  /* PICO_XL */
+
 static struct dvi_timing hdmi_timing_ram;
 static void hdmi_timing_to_ram(void) {
     if (!hdmi.timing_mode || hdmi.timing_mode == &hdmi_timing_ram) return;
@@ -790,8 +901,32 @@ static volatile uint32_t hdmi_restarts = 0, hdmi_gap_max = 0;
 static uint32_t hdmi_prev_line = 0, hdmi_prev_us = 0;
 
 /* One output line (the driver's interrupt, core 1). */
+#ifdef A8_LCD_MIRROR
+static volatile bool lcd_busy = false;                  /* core 1 is in lcd_push (the LCD mirror, below) */
+#endif
 static void __not_in_flash_func(hdmi_line)(uint32_t v_scanline, uint32_t active_line, uint32_t *dst) {
     (void)v_scanline;
+#ifdef PICO_XL
+    if (active_line == 0) {                 /* a frame's first picture line: its length */
+        static uint32_t frame_at = 0, period = 0;
+        const uint32_t now = timer_hw->timerawl;
+        if (frame_at) {
+            const uint32_t p = now - frame_at;
+            if (period && (p > period + XL_ODD_US || p + XL_ODD_US < period)) {
+                xl_odd_n++;
+                xl_odd_us = p;
+                xl_odd_prev = period;
+                xl_odd_ms = now / 1000;
+#ifdef A8_LCD_MIRROR
+                xl_odd_lcd = lcd_busy;
+#endif
+                xl_odd_game = hdmi_game;
+            }
+            period = p;
+        }
+        frame_at = now;
+    }
+#endif
     {
         const uint32_t now = time_us_32();
         if (active_line == 0) {
@@ -901,7 +1036,14 @@ static union {
 static uint16_t lcd_pal332[256];                        /* RGB332 -> panel RGB565 (byte-swapped) */
 static volatile bool lcd_ready = false;                 /* started (both inits done) */
 static volatile bool lcd_redraw = true;                 /* send every row next time */
-static volatile bool lcd_busy = false;                  /* core 1 is in lcd_push */
+/* (lcd_busy: core 1 is in lcd_push - defined above hdmi_line, which reads it) */
+/* (SPI1 at XL_LCD_HZ beside HDMI, not 120 MHz: in Pico2Arcade the LCD's
+ * 120 MHz SPI garbled HDMI's picture in games - 60 MHz in Both there, its
+ * XL_LCD_BOTH_HZ (7c14529, cbf4827). The panel shows the menus and the game
+ * always beside HDMI here.) */
+#ifndef XL_LCD_HZ
+#define XL_LCD_HZ 60000000
+#endif
 static uint8_t lcd_line[SCR_W];                         /* a scaled game row */
 static uint32_t lcd_menu_at = 0;
 
@@ -920,6 +1062,7 @@ static void lcd_start(void) {
     spi.beginTransaction(SPISettings(SPI_FREQUENCY, MSBFIRST, TFT_SPI_MODE));
     spi.endTransaction();
     lcd_init_panel();
+    spi_set_baudrate(spi1, XL_LCD_HZ);
     for (int i = 0; i < 256; i++) {
         uint32_t r = (i >> 5) & 7, g = (i >> 2) & 7, b = i & 3;
         uint16_t c = (uint16_t)(((r * 31 / 7) << 11) | ((g * 63 / 7) << 5) | (b * 31 / 3));
@@ -934,6 +1077,7 @@ static void lcd_start(void) {
 static void lcd_second_init(void) {
     while (millis() < 1200) tight_loop_contents();
     lcd_init_panel();
+    spi_set_baudrate(spi1, XL_LCD_HZ);
     /* (after HDMI: channel 3 stays HDMI's sound's) */
     const bool dma = tft.initDMA();
     if (!dma) Serial.println("[display] LCD initDMA failed");
@@ -1274,6 +1418,49 @@ void a8_display_next_hdmi_mode(void) {
     hdmi_vmode_wanted = (hdmi_vmode + 1) % HDMI_NMODES;
 }
 
+#ifdef PICO_XL
+/* Core 1, every loop (main.cpp loop1): a stream restart on the debug UART at
+ * once, with the late interrupts before it; every 10 s the counts. */
+void a8_display_xl_watch(void) {
+    static uint32_t odd_seen = 0;
+    const uint32_t n = xl_odd_n;
+    if (n != odd_seen) {
+        odd_seen = n;
+        xl_dbg("[xl] %6lu ms  HDMI: a frame of %lu us after one of %lu - a stream restart? (%lu so far); "
+               "LCD push %s, %s\r\n", (unsigned long)xl_odd_ms, (unsigned long)xl_odd_us,
+               (unsigned long)xl_odd_prev, (unsigned long)n, xl_odd_lcd ? "going" : "idle",
+               xl_odd_game ? "game" : "menu");
+#if XL_DEBUG_UART
+        static uint32_t late_shown = 0;
+        const uint32_t ln = xl_irq_late_n;
+        uint32_t from = ln > 16 ? ln - 16 : 0;
+        if (from < late_shown) from = late_shown;
+        for (uint32_t i = from; i < ln; i++) {
+            const XlLate e = xl_late_ring[i & 15];
+            xl_dbg("[xl] %6lu ms    late HDMI interrupt #%lu: %lu us after the one before, %lu transfers done waiting - "
+                   "core 1 at %08lx (lr %08lx)\r\n", (unsigned long)e.ms, (unsigned long)(i + 1), (unsigned long)e.us,
+                   (unsigned long)e.pend, (unsigned long)e.pc, (unsigned long)e.lr);
+        }
+        late_shown = ln;
+#endif
+    }
+#if XL_DEBUG_UART
+    static uint32_t at = 0;
+    const uint32_t now = millis();
+    if (now - at >= 10000) {
+        at = now;
+        xl_dbg("[xl] %6lu ms  10 s: HDMI odd frames %lu so far; the driver's interrupt: gap %lu us at most, "
+               "%lu late (> %d us) so far, %lu transfers done waiting at most; SPI1 %lu Hz\r\n",
+               (unsigned long)now, (unsigned long)xl_odd_n, (unsigned long)xl_irq_gap_max,
+               (unsigned long)xl_irq_late_n, XL_IRQ_LATE_US, (unsigned long)xl_irq_pend_max,
+               (unsigned long)spi_get_baudrate(spi1));
+        xl_irq_gap_max = 0;
+        xl_irq_pend_max = 0;
+    }
+#endif
+}
+#endif
+
 void a8_display_hdmi_health(uint32_t *restarts, uint32_t *gap_max_us) {
     *restarts = hdmi_restarts;
     *gap_max_us = hdmi_gap_max;
@@ -1400,6 +1587,9 @@ void a8_display_core1_loop(void) {
 #endif
         if (hdmi_ok) {
             hdmi_timing_to_ram();
+#ifdef PICO_XL
+            xl_hdmi_tune();
+#endif
             out_words = hdmi.get_width() / 2;
             out_lines = hdmi.get_height();
         }
