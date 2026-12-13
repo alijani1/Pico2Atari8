@@ -359,6 +359,8 @@ void loop() {
         /* not on its defaults: say so (the toast has 11 characters) */
         if (!a8_is_5200() && a8_settings_game_paddle() && a8_input_has_joycon())
             a8_display_toast("PADDLE MODE");
+        else if (!a8_is_5200() && a8_settings_game_trak())
+            a8_display_toast("TRAK-BALL");
         else if (a8_settings_game_buttons_custom(a8_is_5200()))
             a8_display_toast("CUSTOM KEYS");
     }

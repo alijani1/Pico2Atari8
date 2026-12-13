@@ -142,8 +142,8 @@ static void value_text(int row, char *buf, size_t cap, bool *changed) {
         snprintf(buf, cap, "%s", a8_settings_sound_name(a8_settings.sound_out));
         return;
     case ROW_STICK:
-        snprintf(buf, cap, "%s", a8_settings_game_paddle() ? "Paddle" : "Joystick");
-        *changed = a8_settings_game_paddle();
+        snprintf(buf, cap, "%s", a8_settings_game_paddle() ? "Paddle" : a8_settings_game_trak() ? "Trak-ball" : "Joystick");
+        *changed = a8_settings_game_paddle() || a8_settings_game_trak();
         return;
     case ROW_PADDLE_OFS: {
         int o = a8_settings_game_paddle_ofs();
@@ -436,7 +436,11 @@ void a8_gamecfg_screen(const char *name, bool is5200, bool in_game, bool has_dis
             a8_settings_sound_step(dir ? dir : 1);
             draw_row(sel, true);
         } else if (row == ROW_STICK && (dir || (p & A8M_OK))) {
-            a8_settings_set_game_paddle(!a8_settings_game_paddle());
+            /* Joystick, Paddle, Trak-ball (left: the other way) */
+            int m = a8_settings_game_paddle() ? 1 : a8_settings_game_trak() ? 2 : 0;
+            m = (m + (dir < 0 ? 2 : 1)) % 3;
+            a8_settings_set_game_paddle(m == 1);
+            a8_settings_set_game_trak(m == 2);
             draw_row(sel, true);
         } else if (row == ROW_PADDLE_OFS && (dir || (p & A8M_OK))) {
             /* 1 a step; held over 1.5 s, 5 (the range is 226 steps) */

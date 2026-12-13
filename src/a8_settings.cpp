@@ -86,7 +86,8 @@ enum { CFG_PADDLE = 0x01,                         /* the Joy-Con is paddle 1 */
        CFG_5200 = 0x02,                           /* btn[] is for a 5200 game */
        CFG_DRIVE_OFF = 0x04,                      /* disk drive 1 off once loaded */
        CFG_MACH_SHIFT = 3, CFG_MACH_MASK = 0x18,  /* A8_MACH_* */
-       CFG_SETTINGS = CFG_PADDLE | CFG_DRIVE_OFF | CFG_MACH_MASK };   /* not on the defaults */
+       CFG_TRAK = 0x20,                           /* the Joy-Con is a trak-ball (2026-12-13) */
+       CFG_SETTINGS = CFG_PADDLE | CFG_DRIVE_OFF | CFG_MACH_MASK | CFG_TRAK };   /* not on the defaults */
 struct GameCfg {
     uint32_t hash;
     uint8_t flags;
@@ -394,7 +395,15 @@ bool a8_settings_game_paddle(void) { return (cur.flags & CFG_PADDLE) != 0; }
 
 void a8_settings_set_game_paddle(bool on) {
     if (on == a8_settings_game_paddle()) return;
-    cur.flags = on ? (cur.flags | CFG_PADDLE) : (cur.flags & ~CFG_PADDLE);
+    cur.flags = on ? ((cur.flags | CFG_PADDLE) & ~CFG_TRAK) : (cur.flags & ~CFG_PADDLE);
+    cur_changed();
+}
+
+bool a8_settings_game_trak(void) { return (cur.flags & CFG_TRAK) != 0; }
+
+void a8_settings_set_game_trak(bool on) {
+    if (on == a8_settings_game_trak()) return;
+    cur.flags = on ? ((cur.flags | CFG_TRAK) & ~CFG_PADDLE) : (cur.flags & ~CFG_TRAK);
     cur_changed();
 }
 

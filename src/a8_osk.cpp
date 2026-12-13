@@ -14,6 +14,11 @@
  *
  *   ESC DEL [SPACE] [ RET ]  -   =  RST  gear
  *
+ * From 2026-12-13 RET is one column and CTRL beside it (typed with the
+ * next key - Ctrl + T and the like; it lights up while it waits):
+ *
+ *   ESC DEL [SPACE] RET CTRL  -   =  RST  gear
+ *
  * On a 5200 it is the controller's keypad instead:
  *
  *    1   2   3   START
@@ -43,7 +48,8 @@ static const A8Key ROW3[] = { K("A", AKEY_a), K("S", AKEY_s), K("D", AKEY_d), K(
 static const A8Key ROW4[] = { K("Z", AKEY_z), K("X", AKEY_x), K("C", AKEY_c), K("V", AKEY_v), K("B", AKEY_b),
                               K("N", AKEY_n), K("M", AKEY_m), K(",", AKEY_COMMA), K(".", AKEY_FULLSTOP), K("/", AKEY_SLASH) };
 static const A8Key ROW5[] = { K("ESC", AKEY_ESCAPE), K("DEL", AKEY_BACKSPACE), { "SPACE", AKEY_SPACE, 2 },
-                              { "RET", AKEY_RETURN, 2 }, K("-", AKEY_MINUS), K("=", AKEY_EQUAL),
+                              K("RET", AKEY_RETURN), K("CTRL", A8_OSK_CTRL),
+                              K("-", AKEY_MINUS), K("=", AKEY_EQUAL),
                               K("RST", A8_OSK_RESET),       /* the Atari's RESET key */
                               K("@", A8_OSK_GAME) };       /* the gear (was DRV) */
 #define P(l, c) { l, c, 2 }
@@ -57,7 +63,7 @@ static const A8Key PAD4[] = { P("*", AKEY_5200_ASTERISK), P("0", AKEY_5200_0), P
 
 struct Row { const A8Key *keys; int n; };
 static const Row KEYBOARD[A8_OSK_ROWS] = {
-    { ROW1, 10 }, { ROW2, 10 }, { ROW3, 10 }, { ROW4, 10 }, { ROW5, 8 },
+    { ROW1, 10 }, { ROW2, 10 }, { ROW3, 10 }, { ROW4, 10 }, { ROW5, 9 },
 };
 static const Row KEYPAD[4] = { { PAD1, 4 }, { PAD2, 4 }, { PAD3, 4 }, { PAD4, 4 } };
 
@@ -65,6 +71,10 @@ static volatile bool open_ = false;
 static const Row *ROWS = KEYBOARD;
 static int n_rows = A8_OSK_ROWS;
 static int cur_row = 0, cur_idx = 0;
+static bool ctrl_ = false;              /* CTRL waiting for a key */
+
+bool a8_osk_ctrl(void) { return ctrl_; }
+void a8_osk_set_ctrl(bool on) { ctrl_ = on; }
 
 bool a8_osk_is_open(void) { return open_; }
 void a8_osk_open(void) {
@@ -76,7 +86,7 @@ void a8_osk_open(void) {
     }
     open_ = true;
 }
-void a8_osk_close(void) { open_ = false; }
+void a8_osk_close(void) { open_ = false; ctrl_ = false; }
 
 int a8_osk_rows(void) { return n_rows; }
 

@@ -665,6 +665,24 @@ static inline bool hw_low(int p) { return low(p); }
 #endif
 
 /* The Duo's 5-way as joystick directions (none elsewhere). */
+/* ---- the trak-ball (Game Settings > Thumbstick: Trak-ball) -----------------
+ * The stick's push is the ball's speed: none within TRAK_DEAD pots of the
+ * centre (a trak-ball at rest must not creep - a speed, unlike a paddle's
+ * place, adds up), then rising with the square of the push, slow near the
+ * centre for aiming. A direction (the D-pad, a joystick on port 1) turns it
+ * at TRAK_DIGITAL. In the core's units (input.c: a frame's move x speed 3 /
+ * 2, 16 a step); full push ~12 steps a frame (was ~3, TRAK_DIV 300 and
+ * TRAK_DIGITAL 20: much slower than a real ball in Missile Command; 100 / 50
+ * still 25 % slow, 2026-12-13). */
+static const int TRAK_DEAD = 8, TRAK_DIV = 80, TRAK_DIGITAL = 62;
+static int trak_speed(int p) {          /* p: a pot (6 .. 114 .. 220) */
+    int d = p - POT_CENTRE;
+    if (d > -TRAK_DEAD && d < TRAK_DEAD) return 0;
+    d += d > 0 ? -TRAK_DEAD : TRAK_DEAD;
+    return d * (d < 0 ? -d : d) / TRAK_DIV;
+}
+static void trak_read(a8_input_t &in, uint8_t dirs);   /* (below joycon_read) */
+
 static uint8_t five_way(void) {
     uint8_t d = 0;
     if (low(PIN_5WAY[0])) d |= A8_UP;
@@ -742,6 +760,21 @@ static uint8_t joycon_read(int16_t *pot_x = nullptr, int16_t *pot_y = nullptr, i
     if (y < 0) d |= A8_UP;
     if (y > 0) d |= A8_DOWN;
     return d;
+}
+
+static void trak_read(a8_input_t &in, uint8_t dirs) {
+    int16_t px = POT_CENTRE, py = POT_CENTRE;
+    joycon_read(&px, &py);
+    int dx = trak_speed(px), dy = trak_speed(py);
+#ifdef A8_USB_HOST
+    int16_t ux, uy;
+    if (usb_pots(0, &ux, &uy)) { dx += trak_speed(ux); dy += trak_speed(uy); }   /* pad 1's analog stick */
+#endif
+    if (!dx) dx = (dirs & A8_LEFT) ? -TRAK_DIGITAL : (dirs & A8_RIGHT) ? TRAK_DIGITAL : 0;
+    if (!dy) dy = (dirs & A8_UP) ? -TRAK_DIGITAL : (dirs & A8_DOWN) ? TRAK_DIGITAL : 0;
+    in.trak = 1;
+    in.trak_dx = (int16_t)dx;
+    in.trak_dy = (int16_t)dy;
 }
 
 #ifdef PICO_5200
@@ -987,9 +1020,17 @@ bool a8_input_frame(void) {
         static bool combo = false;
         bool yellow = low(PIN_YELLOW), click = low(PIN_CLICK);
         if (yellow && click && !combo) {
-            bool on = !a8_settings_game_paddle();
-            a8_settings_set_game_paddle(on);
-            a8_display_toast(on ? "PADDLE" : "JOYSTICK");   /* (11 characters at most) */
+            /* (Joystick, Paddle, Trak-ball in turn, since 2026-12-13) */
+            if (a8_settings_game_paddle()) {
+                a8_settings_set_game_trak(true);
+                a8_display_toast("TRAK-BALL");
+            } else if (a8_settings_game_trak()) {
+                a8_settings_set_game_trak(false);
+                a8_display_toast("JOYSTICK");
+            } else {
+                a8_settings_set_game_paddle(true);
+                a8_display_toast("PADDLE");             /* (11 characters at most) */
+            }
         }
         if (yellow && click) combo = true;
         else if (!yellow && !click) combo = false;
@@ -1015,6 +1056,9 @@ bool a8_input_frame(void) {
             in.pot[0] = joycon_paddle();
 #endif
             if (fire) in.stick[0] |= A8_LEFT;           /* paddle 1's button */
+        } else if (a8_settings_game_trak() && !a8_osk_is_open()) {
+            trak_read(in, in.stick[0] | five_way());    /* (port 1's joystick and the D-pad too) */
+            if (fire) in.trig[0] = 1;
         } else {
             in.stick[0] |= joy;
             if (fire) in.trig[0] = 1;
@@ -1161,8 +1205,21 @@ bool a8_input_frame(void) {
             in.trig[0] = 0;
             a8_osk_close();
         }
-        if (key < 0 && in.trig[0] && a8_osk_key() >= 0) {  /* a new key (not DRV / RST / the gear) */
+        if (fire_edge && a8_osk_key() == A8_OSK_CTRL) {     /* CTRL: with the next key */
+            a8_osk_set_ctrl(!a8_osk_ctrl());
+            in.trig[0] = 0;
+        }
+        if (key < 0 && in.trig[0] && a8_osk_key() >= 0) {  /* a new key (not DRV / RST / the gear / CTRL) */
             key = a8_osk_key();
+            if (a8_osk_ctrl()) {                       /* (Ctrl + T ...) */
+                char t[12];
+                int r, i, n;
+                a8_osk_cursor(&r, &i);
+                snprintf(t, sizeof t, "CTRL+%s", a8_osk_row(r, &n)[i].label);
+                a8_display_toast(t);                   /* (sent: say so) */
+                key |= AKEY_CTRL;
+                a8_osk_set_ctrl(false);
+            }
             down_left = KEY_DOWN_FRAMES;
             up_left = KEY_UP_FRAMES;
         }

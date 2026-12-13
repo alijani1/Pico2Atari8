@@ -35,6 +35,9 @@ typedef struct {
                               114 centre .. 220 right/down); A8_POT_NONE = use
                               the stick's directions. 400/800/XL: the paddles,
                               2 per port (1..228); A8_POT_NONE = none (228) */
+    uint8_t trak;          /* port 1 is a trak-ball (a CX22 in its trak-ball
+                              mode): the core's emulation, moved by ... */
+    int16_t trak_dx, trak_dy;   /* ... this much this frame (+ = right / down) */
 } a8_input_t;
 
 #define A8_POT_NONE (-1)

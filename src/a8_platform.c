@@ -254,6 +254,14 @@ int PLATFORM_TRIG(int num)
 void a8_frame(void)
 {
 	INPUT_key_code = PLATFORM_Keyboard();
+	/* Game Settings > Thumbstick: Trak-ball - the core's CX22 emulation on
+	 * port 1 (input.c: its direction lines toggling as the ball turns),
+	 * stepped through the frame by INPUT_Scanline (2026-12-13) */
+	INPUT_mouse_mode = a8_input.trak ? INPUT_MOUSE_TRAK : INPUT_MOUSE_OFF;
+	INPUT_mouse_port = 0;
+	INPUT_mouse_delta_x = a8_input.trak ? a8_input.trak_dx : 0;
+	INPUT_mouse_delta_y = a8_input.trak ? a8_input.trak_dy : 0;
+	INPUT_mouse_buttons = 0;          /* (fire: PLATFORM_TRIG) */
 	if (setjmp(frame_jmp)) {          /* the 6502 crashed: a8_crashed is set */
 		in_frame = FALSE;
 		return;

@@ -45,6 +45,10 @@ void a8_settings_sound_step(int dir);          /* -1 / +1: the previous / next o
 void a8_settings_set_game(const char *path);   /* the game being started */
 bool a8_settings_game_paddle(void);
 void a8_settings_set_game_paddle(bool on);     /* kept in RAM until ... */
+/* ... or as a trak-ball (a CX22 in trak-ball mode, for games that read one):
+ * one or the other, setting one clears the paddle / trak-ball */
+bool a8_settings_game_trak(void);
+void a8_settings_set_game_trak(bool on);
 void a8_settings_save_game(void);              /* ... the game ends (if it changed) */
 
 /* Game Settings (a8_gamecfg.cpp), per game like the Joy-Con mode: what

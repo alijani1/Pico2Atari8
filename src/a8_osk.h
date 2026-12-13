@@ -7,6 +7,7 @@
 #define A8_OSK_DRIVE (-100)     /* the DRV "key": disk drive 1 off / on */
 #define A8_OSK_GAME  (-101)     /* the gear "key": Game Settings (DRV is there now) */
 #define A8_OSK_RESET (-102)     /* RST: the Atari's RESET key (a warm start, once) */
+#define A8_OSK_CTRL  (-103)     /* CTRL: held for the next key typed (a8_osk_ctrl) */
 
 struct A8Key {
     const char *label;
@@ -26,5 +27,9 @@ const A8Key *a8_osk_row(int r, int *count);
 int  a8_osk_layout_rows(bool keypad);
 const A8Key *a8_osk_layout_row(bool keypad, int r, int *count);
 void a8_osk_cursor(int *row, int *idx);
+/* CTRL: pressed, it holds for the next key typed (then lets go); pressed
+ * again, or the keyboard closed, it lets go. */
+bool a8_osk_ctrl(void);
+void a8_osk_set_ctrl(bool on);
 
 #endif

@@ -43,7 +43,8 @@ the screen says so and MENU goes back to the list.
 
 **Keyboard.** Press Blue (its default; on the Fruit Jam, tap button 3) in a game and an on-screen
 keyboard with most of the Atari's keys (0-9, A-Z, ; , . / - =, ESC, DEL,
-SPACE, RETURN, and RST: the Atari's RESET key) opens over the bottom of the picture, and the game pauses.
+SPACE, RETURN, CTRL, and RST: the Atari's RESET key) opens over the bottom of the picture, and the game pauses.
+CTRL goes with the next key typed (CTRL, then T: Ctrl + T); it shows green while it waits.
 The stick (or Joy-Con) moves the cursor; fire types the key: the game runs
 while fire holds it down (and a few frames after), then pauses again. A
 press of Blue (or a tap of MENU) closes the keyboard and the game carries on.
@@ -86,7 +87,7 @@ DRV; the game waits). Changes are remembered for that game (up to 300 games).
 | Red, Green, Yellow, Blue | left / right: Fire, OPTION, SELECT, START, SPACE, RETURN, ESC, Keyboard, Next scale (160x80 panel), Stick 2 Up / Down / Left / Right, None; FIRE: pick any key from a keyboard. A 5200 game: Bottom fire, Top fire, `*`, `#`, START, PAUSE, RESET, Keyboard, Stick 2 ..., None, or any keypad key. Blue is Keyboard by default. Stick 2: joystick 2's directions (a 5200: controller 2's stick at its edges) - four buttons as Robotron's firing stick |
 | Thumbstick click (Duo: 5-way press) | as above |
 | Left / Right side button (Quad) | as above |
-| Thumbstick | Joystick / Paddle (400/800/XL games; Yellow + click in a game switches it too) |
+| Thumbstick | Joystick / Paddle / Trak-ball (400/800/XL games; Yellow + click in a game steps through them too). Trak-ball: port 1 is a CX22 trak-ball in its trak-ball mode, for games that read one; the stick's push is the ball's speed (a small dead zone, so it doesn't creep), the D-pad turns it at a steady speed, fire is the button |
 | Paddle center | -113 to +113 (400/800/XL games): where the thumbstick paddle rests, for games whose playfield centre isn't the paddle's middle; + = to the right. Left / right: 1 a step (5 when held); FIRE: back to 0 |
 | Horizontal center | -113 to +113 (5200 games): the same for controller 1's analog stick x (thumbstick or a 5200 controller), at rest too, for 5200 games whose centre is off; + = to the right |
 | Scale | Default / the screen's modes (Settings > Scale: Normal, TV, TV sharp, Pixel, Stretch on 320x240; Smooth, Sharp, Drop, Crop on 160x80): this game's picture Scale; Default = Settings > Scale. A button mapped to Next scale steps through them in play, and wraps |
@@ -143,7 +144,7 @@ Pico2Arcade, comes with the Quad release, and shares its ARCADE ROMS drive.
 |---|---|---|
 | Ports 1–4 | port 1: move / fire = play | Atari joysticks 1–4 (on an 800XL only 1–2 exist: start four-player games such as M.U.L.E. with SELECT) |
 | Joy-Con stick / click | move / play | joystick 1 / fire 1 |
-| Yellow + click | | the Joy-Con as **paddle 1** instead of joystick 1, remembered for that game (press again to switch back; also Game Settings > Thumbstick): its left / right is the knob (Settings > Paddle sensitivity), Red / click the paddle's button. Real paddles on port 1 take over |
+| Yellow + click | | the Joy-Con as **paddle 1**, then as a **trak-ball**, then joystick 1 again, remembered for that game (also Game Settings > Thumbstick). As paddle 1: its left / right is the knob (Settings > Paddle sensitivity), Red / click the paddle's button. Real paddles on port 1 take over |
 | Paddles (ports 1–2) | | the four paddles (pots 0–3), for Kaboom!, Super Breakout and the like; plugging them in shows PADDLES 1 / 2 IN. Turn each one fully right once so it learns its end; 1–228 spans about half the turn, as on a real Atari (Settings > Paddle sensitivity) |
 | Red | play | fire 1 |
 | Blue | | on-screen keyboard (by default; Game Settings can change it) |
