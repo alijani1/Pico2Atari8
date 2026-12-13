@@ -660,6 +660,44 @@ static pimoroni::DVHSTX hdmi;                           /* claims DMA channels 0
 #define XL_HSTX_SLEW_FAST 0
 #endif
 static void xl_irq_wrap(void);
+/* Keeping the picture through flash writes (as GameAdapterRGBPico's
+ * hdmi_out.cpp keep_running_during_flash_writes): a write on core 0 calls
+ * rp2040.idleOtherCore(), and arduino-pico's doorbell handler on core 1
+ * turns interrupts off and spins until it is done - the HDMI interrupt
+ * with it: a stream restart per write. A game's unzip writes its area a
+ * sector at a time (~55 ms each, the probe's "late" gaps of 51-59 ms at
+ * interrupts() in _MFIFO::_irq, bench 2026-12-13): the TV blanked at each
+ * game load. Here core 1 parks the same way but with interrupts on, below
+ * the HDMI interrupt (the highest priority), which keeps running:
+ * everything it touches is in RAM (the driver's handler, hdmi_line, the
+ * probe, frame8 / Screen_atari, the palettes, the DMA line buffers, the
+ * timing table - hdmi_timing_to_ram). Flash is off-limits for the whole
+ * write, and nothing else runs on core 1 meanwhile: it is interrupted
+ * here, wherever loop1 was (an LCD push's DMA reads RAM and runs on). */
+#include "hardware/irq.h"
+#include "pico/multicore.h"
+static void __not_in_flash_func(xl_park_core1_irqs_on)(void) {
+    const uint db = _MFIFO::_doorbell;
+    if (!multicore_doorbell_is_set_current_core(db)) return;
+    /* (cleared before parking, not after as arduino-pico's handler does: a
+     * ring for the next write while we spin stays set and brings us straight
+     * back - cleared after, it was lost and core 0 waited for ever, the
+     * adapter's freezes of 2026-12-10) */
+    multicore_doorbell_clear_current_core(db);
+    __otherCoreIdled = true;                 /* core 0 may start its write */
+    while (__otherCoreIdled) { /* spin in RAM; the HDMI interrupt still runs */ }
+}
+static void xl_keep_running_during_flash_writes(void) {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    /* ahead of arduino-pico's handler on the same (shared) doorbell
+     * interrupt: this one clears the doorbell, so that one finds nothing */
+    const uint irq = multicore_doorbell_irq_num(_MFIFO::_doorbell);
+    irq_add_shared_handler(irq, xl_park_core1_irqs_on, PICO_SHARED_IRQ_HANDLER_HIGHEST_ORDER_PRIORITY);
+    irq_set_priority(irq, PICO_LOWEST_IRQ_PRIORITY);
+}
+
 /* Core 1, after each hdmi.init. */
 static void xl_hdmi_tune(void) {
     bus_ctrl_hw->priority = BUSCTRL_BUS_PRIORITY_DMA_W_BITS | BUSCTRL_BUS_PRIORITY_DMA_R_BITS;
@@ -669,6 +707,7 @@ static void xl_hdmi_tune(void) {
         gpio_set_slew_rate(i, XL_HSTX_SLEW_FAST ? GPIO_SLEW_RATE_FAST : GPIO_SLEW_RATE_SLOW);
     }
     xl_irq_wrap();
+    xl_keep_running_during_flash_writes();
 }
 
 /* The blank-outs' cause in Pico2Arcade: dvhstx restarts its stream (DMA
