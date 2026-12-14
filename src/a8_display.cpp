@@ -1093,7 +1093,7 @@ static union {
  * transfer in progress finish: a reset in the middle of a byte leaves the
  * panel's bit counter off by an unknown amount. */
 #ifndef XL_TFT_ROTATION
-#define XL_TFT_ROTATION 1                               /* landscape, as the adapter's */
+#define XL_TFT_ROTATION 3                               /* landscape, as the adapter's (1 showed upside down on the XL PCB, 2026-12-13) */
 #endif
 static uint16_t lcd_pal332[256];                        /* RGB332 -> panel RGB565 (byte-swapped) */
 static volatile bool lcd_ready = false;                 /* started (both inits done) */
