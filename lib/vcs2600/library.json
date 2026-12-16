@@ -1,0 +1,22 @@
+{
+  "name": "vcs2600",
+  "version": "1.4-pico2atari8",
+  "description": "Atari 2600 (VCS) emulation core: MCUME's Virtual VCS port (Alex Hornby, Daniel Boris, Jean-Marc Harvengt), as PicoCartReader carries it, with Pico2Atari8's display hook (pixels written twice into the 8-bit core's screen)",
+  "license": "GPL-2.0-or-later",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "include",
+    "srcFilter": [
+      "+<vcs/*.c>"
+    ],
+    "flags": [
+      "-D__inline=",
+      "-Wno-implicit-function-declaration",
+      "-Wno-incompatible-pointer-types",
+      "-Wno-implicit-int",
+      "-Wno-unused-function",
+      "-Wno-maybe-uninitialized",
+      "-Wno-missing-braces"
+    ]
+  }
+}

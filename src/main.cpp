@@ -29,6 +29,8 @@
 #include "a8_settings.h"
 #include "a8_gamecfg.h"
 #include "a8_version.h"
+#include "vcs_host.h"
+#include "ram_overlay.h"
 #ifdef A8_HEADLESS
 #include <hardware/structs/watchdog.h>
 #endif
@@ -106,6 +108,16 @@ static char game_file[96];
 #endif
 static bool start_as_800 = false;
 static bool start_as_5200 = false;
+#ifdef A8_VCS
+static bool start_as_2600 = false;      /* an Atari 2600 game (vcs_host.cpp) */
+static void vcs_start_frame_stack(void) { vcs_game_start(game_file); }
+static void vcs_frame_stack(void) {
+    if (g_frames == 0) a8_stage = "2600 first frame";
+    vcs_game_frame();
+    a8_stage = "2600 running";
+    g_frames++;
+}
+#endif
 
 /* An 800XL with 64 KB (or an 800 with 48 KB for OS-B games), NTSC, BASIC
  * off (as if OPTION were held at power-on), running the chosen file.
@@ -311,6 +323,12 @@ void setup() {
 #endif
     /* a 5200 game: .a52, or a raw cartridge that looks like one (one that
      * can't be told is a 5200 one on the Duo 5200) */
+#ifdef A8_VCS
+    /* an Atari 2600 game: .a26, or a .bin / .rom that looks like one
+     * (vcs_host.cpp) - before the 5200 test, which takes unknown carts */
+    start_as_2600 = vcs_file_is_2600(game_file);
+    if (start_as_2600) start_as_5200 = false; else
+#endif
 #ifdef PICO_5200
     start_as_5200 = a8_file_is_5200(game_file, 1);
 #else
@@ -324,7 +342,17 @@ void setup() {
     for (uint32_t i = 0; i < EMU_STACK_WORDS; i++) emu_stack[i] = STACK_FILL;
     Serial.printf("[a8] heap free %d bytes before start\n", rp2040.getFreeHeap());
     g_heartbeat = true;
-    on_emu_stack(emu_start);
+#ifdef A8_VCS
+    if (start_as_2600) {
+        a8_stage = "2600 start";
+        ram_overlay_load(RAM_OVERLAY_VCS);   /* its code and variables (ram_overlay.ld) */
+        on_emu_stack(vcs_start_frame_stack);
+    } else
+#endif
+    {
+        ram_overlay_load(RAM_OVERLAY_A8);    /* atari800's per-scanline code (ram_overlay.ld) */
+        on_emu_stack(emu_start);
+    }
     Serial.printf("[a8] started, emulator stack %lu bytes used, heap free %d bytes\n",
                   (unsigned long)emu_stack_used(), rp2040.getFreeHeap());
     a8_display_set_fps(a8_settings.fps);
@@ -352,7 +380,51 @@ static bool game_is_disk(void) {
     return dot && (!strcasecmp(dot, ".atr") || !strcasecmp(dot, ".xfd"));
 }
 
+#ifdef A8_VCS
+/* An Atari 2600 game: the controls, then one frame (its sound waits for
+ * room in the ring: real time). MENU held: back to the game list. */
+static void loop_2600(void) {
+    if (a8_input_frame()) {
+        pico_audio_amp_off();
+        a8_display_stop();
+        a8_settings_save_game();
+        handoff_volume_write(pico_audio_get_volume_pct());
+        handoff_relaunch_arcade();
+    }
+    uint32_t t0 = time_us_32();
+    on_emu_stack(vcs_frame_stack);
+    static uint32_t busy = 0, frames = 0, last = 0;
+    busy += time_us_32() - t0;
+    frames++;
+    uint32_t now = millis();
+    if (now - last >= 5000) {
+        uint32_t shown, skipped;
+        a8_display_stats(&shown, &skipped);
+        static uint32_t last_shown = 0;
+        float secs = (now - last) / 1000.0f;
+        Serial.printf("[2600] %.1f fps, screen %.1f fps, frame %.2f ms (incl. waiting for the sound ring), stack %lu\n",
+                      frames / secs, (shown - last_shown) / secs, busy / 1000.0f / (frames ? frames : 1),
+                      (unsigned long)emu_stack_used());
+        last_shown = shown;
+#ifdef PICO_FRUITJAM
+        pico_audio_report();
+#endif
+        busy = frames = 0;
+        last = now;
+    }
+}
+#endif
+
 void loop() {
+#ifdef A8_VCS
+    if (start_as_2600) {
+#ifdef PICO_FRUITJAM
+        pico_audio_poll();               /* the headphone jack */
+#endif
+        loop_2600();
+        return;
+    }
+#endif
 #ifdef PICO_FRUITJAM
 #ifdef A8_HEADLESS
     if (a8_input_next_game()) {

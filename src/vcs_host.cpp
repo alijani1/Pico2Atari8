@@ -1,0 +1,244 @@
+/* vcs_host.cpp - the Atari 2600 (lib/vcs2600, PicoCartReader's VCS core) on
+ * Pico2Atari8's platform: A8_VCS builds only (the Duo XL PCB for now).
+ *
+ * A 2600 game runs instead of the 8-bit machine, on the same parts:
+ *  - picture: written by the core straight into the 8-bit core's screen
+ *    (Screen_atari, 384 x 240), each 2600 pixel twice - the 160 pixels of
+ *    a 2600 line are the 160 colour clocks of an 8-bit one. HDMI and the
+ *    LCD then show it through the same scaling modes (Settings > Screen) as
+ *    an 8-bit game; a8_display_frame() hands each finished frame over.
+ *    The 2600's palette goes into atari800's Colours_table (a8_display_start
+ *    builds the panel / HDMI palettes from it).
+ *  - memory: the core's cartridge (32 KB), its RAM (2 KB + 4 KB) and
+ *    collision buffer come out of the 8-bit machine's 64 KB RAM
+ *    (MEMORY_mem): idle, since atari800 never starts for a 2600 game.
+ *  - sound: the TIA's output for each frame into the audio ring, waiting
+ *    for room - that holds the emulation to real time, as POKEY's does.
+ *  - controls: a8_input, filled by a8_input_frame() as for an 8-bit game -
+ *    ports 1 / 2 (DB9, USB pads, the device's buttons), START = the 2600's
+ *    RESET switch, SELECT = its SELECT, the paddles (DB9, or the Joy-Con /
+ *    a USB stick in Game Settings' paddle mode) as pots.
+ */
+#ifdef A8_VCS
+#include <Arduino.h>
+#include <string.h>
+#include "vcs_host.h"
+#include "vcs2600.h"
+#include "a8_display.h"
+#include "a8_platform.h"
+#include "a8_zip.h"
+#include "pico_audio.h"
+#include "pico_romfs.h"
+
+extern "C" {
+#include "screen.h"                          /* atari800: Screen_atari */
+#include "colours.h"                         /* atari800: Colours_table */
+#include "memory.h"                          /* atari800: MEMORY_mem */
+void Tia_process(unsigned char *buffer, unsigned short n);   /* lib/vcs2600 Tiasound.c */
+extern int tv_hertz;                         /* lib/vcs2600 Vmachine.c: 60 / 50 */
+extern unsigned short program_counter;
+extern unsigned char *VBuf;                  /* lib/vcs2600 Display.c: where the picture goes */
+extern int vcs_stride, vcs_rows;
+extern uint8_t *a8_screen_scratch(size_t *size);              /* a8_platform.c */
+}
+
+static_assert(A8_SAMPLE_RATE == 22050, "the 2600 core's TIA sound runs at 22050 Hz (Vcsemu.c vcs_Init)");
+
+static bool running_2600 = false;
+bool vcs_running(void) { return running_2600; }
+
+/* ---- which files are 2600 games ------------------------------------------ */
+
+/* A 6502 vector's high byte into a 2600 cartridge's 4 KB window ($F000-$FFFF,
+ * or its $1000-$1FFF mirror); 8-bit and 5200 cartridges point into $4000-$BFFF. */
+static bool vcs_vector_hi(uint8_t hi) { return (hi & 0xF0) == 0xF0 || (hi & 0xF0) == 0x10; }
+
+int vcs_raw_cart_is_2600(const uint8_t *tail, long size) {
+    if (size != 2048 && size != 4096 && size != 8192 && size != 12288 && size != 16384 && size != 32768)
+        return 0;
+    /* tail = the last 6 bytes: $FFFA NMI, $FFFC RESET, $FFFE IRQ / BRK */
+    const uint8_t reset_hi = tail[3], brk_hi = tail[5];
+    return vcs_vector_hi(reset_hi) && (vcs_vector_hi(brk_hi) || brk_hi == 0x00);
+}
+
+int vcs_file_is_2600(const char *path) {
+    const char *dot = strrchr(path, '.');
+    if (!dot) return 0;
+    if (!strcasecmp(dot, ".a26")) return 1;
+    if (strcasecmp(dot, ".bin") && strcasecmp(dot, ".rom")) return 0;
+    uint8_t tail[6];
+    size_t size = 0;
+    if (!strncmp(path, A8_UNZIP_PREFIX, strlen(A8_UNZIP_PREFIX))) {
+        const uint8_t *p = a8_unzipped(&size);
+        if (!p || size < 6) return 0;
+        memcpy(tail, p + size - 6, 6);
+    } else if (!romfs_peek(path, -6, tail, sizeof(tail), &size) || size < 2048) {
+        return 0;
+    }
+    return vcs_raw_cart_is_2600(tail, (long)size);
+}
+
+/* ---- what the core asks of its host (lib/vcs2600/src/emuapi.h) ----------- */
+
+extern "C" void emu_printf(const char *text) { Serial.printf("[2600] %s\n", text); }
+
+/* The core's buffers, one after the other in the 8-bit machine's RAM. */
+static uint32_t heap_used = 0;
+extern "C" void *emu_Malloc(int size) {
+    uint32_t at = (heap_used + 7) & ~7u;
+    if (size < 0 || at + (uint32_t)size > sizeof(MEMORY_mem)) {
+        Serial.printf("[2600] no room for %d bytes (%lu used of %u)\n", size,
+                      (unsigned long)at, (unsigned)sizeof(MEMORY_mem));
+        return nullptr;
+    }
+    heap_used = at + (uint32_t)size;
+    return MEMORY_mem + at;
+}
+
+/* The game into the core's cartridge buffer: from the drive / card, or the
+ * zip's game unpacked into the flash area. */
+extern "C" unsigned int emu_LoadFile(const char *filepath, void *buf, int size) {
+    if (!strncmp(filepath, A8_UNZIP_PREFIX, strlen(A8_UNZIP_PREFIX))) {
+        size_t n = 0;
+        const uint8_t *p = a8_unzipped(&n);
+        if (!p) return 0;
+        if (n > (size_t)size) n = (size_t)size;
+        memcpy(buf, p, n);
+        return (unsigned int)n;
+    }
+    size_t n = 0;
+    if (!romfs_read(filepath, (uint8_t *)buf, (size_t)size, &n)) {
+        Serial.printf("[2600] %s: can't read (over %d bytes?)\n", filepath, size);
+        return 0;
+    }
+    return (unsigned int)n;
+}
+
+extern "C" void emu_SetPaletteEntry(unsigned char r, unsigned char g, unsigned char b, int index) {
+    if (index >= 0 && index < 256) Colours_table[index] = (r << 16) | (g << 8) | b;
+}
+
+/* Where the picture goes: Screen_atari's middle 320 columns (each 2600
+ * pixel twice), the 2600's lines centred in its 240 rows (NTSC 192 from
+ * row 24 - where the 8-bit picture's 192 lines are, so the scaling modes
+ * frame it the same; PAL 228 from row 6). */
+extern "C" unsigned char *emu_VideoBuffer(int *stride, int *rows) {
+    const int top = tv_hertz == 50 ? 6 : 24;
+    *stride = Screen_WIDTH;
+    *rows = Screen_HEIGHT - top;
+    return (unsigned char *)Screen_atari + top * Screen_WIDTH + (Screen_WIDTH - 320) / 2;
+}
+
+/* ---- each frame ----------------------------------------------------------- */
+
+#define VCS_MAX_FRAME_SAMPLES 512
+static unsigned sound_acc = 0;
+
+/* Samples in this frame (59.92 / 49.86 frames a second, the fraction carried
+ * over: as POKEY's, a8_platform.c). */
+static unsigned frame_samples(void) {
+    const unsigned fps1000 = tv_hertz == 50 ? 49860 : 59923;
+    sound_acc += (unsigned)A8_SAMPLE_RATE * 1000u;
+    unsigned n = sound_acc / fps1000;
+    sound_acc -= n * fps1000;
+    return n > VCS_MAX_FRAME_SAMPLES ? VCS_MAX_FRAME_SAMPLES : n;
+}
+
+static void push_frame_sound(void) {
+    static uint8_t raw[VCS_MAX_FRAME_SAMPLES];
+    static int16_t pcm[VCS_MAX_FRAME_SAMPLES];
+    const unsigned n = frame_samples();
+    Tia_process(raw, (unsigned short)n);
+    for (unsigned i = 0; i < n; i++) pcm[i] = (int16_t)(((int)raw[i] - 128) * 200);
+    const uint8_t *p = (const uint8_t *)pcm;
+    size_t left = n * 2;
+    while (left) {                            /* waiting for room: real time */
+        size_t done = pico_audio_push_s16(p, left);
+        p += done;
+        left -= done;
+        if (left) tight_loop_contents();
+    }
+}
+
+static volatile uint32_t frames_2600 = 0;
+uint32_t vcs_frames(void) { return frames_2600; }
+
+/* The core's end of a frame (Vmachine.c tv_display). */
+extern "C" void emu_DrawScreenPal16(unsigned char *VBuf, int width, int height, int stride) {
+    (void)VBuf; (void)width; (void)height; (void)stride;
+    push_frame_sound();
+    a8_display_frame();
+    frames_2600++;
+}
+extern "C" void emu_DrawVsync(void) {}
+
+/* ---- controls ------------------------------------------------------------- */
+
+/* Port 1 is the 2600's left port (P0: the core's JOY2 bits), port 2 its
+ * right (P1: JOY1). A paddle's button is its port's left / right line, as
+ * on the real machine: a8_input has it there already. */
+extern "C" int emu_GetPad(void) {
+    int k = 0;
+    const uint8_t s0 = a8_input.stick[0], s1 = a8_input.stick[1];
+    if (s0 & A8_UP)    k |= MASK_JOY2_UP;
+    if (s0 & A8_DOWN)  k |= MASK_JOY2_DOWN;
+    if (s0 & A8_LEFT)  k |= MASK_JOY2_LEFT;
+    if (s0 & A8_RIGHT) k |= MASK_JOY2_RIGHT;
+    if (a8_input.trig[0]) k |= MASK_JOY2_BTN;
+    if (s1 & A8_UP)    k |= MASK_JOY1_UP;
+    if (s1 & A8_DOWN)  k |= MASK_JOY1_DOWN;
+    if (s1 & A8_LEFT)  k |= MASK_JOY1_LEFT;
+    if (s1 & A8_RIGHT) k |= MASK_JOY1_RIGHT;
+    if (a8_input.trig[1]) k |= MASK_JOY1_BTN;
+    if (a8_input.start)  k |= MASK_KEY_USER1;   /* RESET */
+    if (a8_input.select) k |= MASK_KEY_USER2;   /* SELECT */
+    return k;
+}
+
+/* The core wants each paddle's RC time, 0..2000 (2000: none - the line
+ * never charges). a8_input's pots are the 8-bit's 1..228, over the same
+ * resistance: the same paddle, the same index (INPT0-3 = POT0-3). */
+extern "C" void emu_ReadAllPaddles(int vals[4]) {
+    for (int i = 0; i < 4; i++) {
+        const int p = a8_input.pot[i];
+        vals[i] = p == A8_POT_NONE ? 2000 : (p <= 1 ? 0 : p >= 228 ? 2000 : (p - 1) * 2000 / 227);
+    }
+}
+
+extern "C" int emu_ReadI2CKeyboard(void) { return 0; }
+extern "C" void emu_sndInit(void) {}                   /* (main.cpp started the sound) */
+extern "C" void emu_sndPlaySound(int chan, int volume, int freq) { (void)chan; (void)volume; (void)freq; }
+
+/* ---- start / run ---------------------------------------------------------- */
+
+/* Core 0, on the emulator's stack (main.cpp): the 2600 with the game. */
+void vcs_game_start(const char *path) {
+    size_t cap;
+    Screen_atari = (ULONG *)a8_screen_scratch(&cap);     /* (atari800's PLATFORM_Initialise does this) */
+    memset(Screen_atari, 0, Screen_WIDTH * Screen_HEIGHT);
+    heap_used = 0;
+    sound_acc = 0;
+    vcs_Init();
+    vcs_ClearOverrides();
+    static char file[160];
+    strncpy(file, path, sizeof(file) - 1);
+    file[sizeof(file) - 1] = 0;
+    vcs_Start(file);
+    /* (vcs_Start sets the TV type again - a PAL game: its 228 lines from row
+     * 6, not the 192 from row 24 vcs_Init's tv_on placed) */
+    VBuf = emu_VideoBuffer(&vcs_stride, &vcs_rows);
+    Serial.printf("[2600] %s: %d Hz, controllers %d / %d, core RAM %lu bytes (of the 8-bit's %u)\n",
+                  path, tv_hertz, vcs_leftController(), vcs_rightController(),
+                  (unsigned long)heap_used, (unsigned)sizeof(MEMORY_mem));
+    running_2600 = true;
+}
+
+/* Core 0, each frame (after a8_input_frame() has read the controls). */
+void vcs_game_frame(void) {
+    vcs_Input(0);
+    vcs_Step();
+}
+
+uint16_t vcs_pc(void) { return program_counter; }
+
+#endif  /* A8_VCS */

@@ -24,6 +24,7 @@
 #include "a8_gamecfg.h"
 #include "a8_unzip_core.h"
 #include "a8_platform.h"
+#include "vcs_host.h"
 
 static const int MAX_GAMES = 128;      /* + the Settings and ROM drive rows */
 #ifdef A8_SD
@@ -50,11 +51,20 @@ static const char *kind_of(const char *path) {
     if (!strcasecmp(dot, ".zip")) return "ZIP";
     if (!strcasecmp(dot, ".atr") || !strcasecmp(dot, ".xfd")) return "DISK";
     if (!strcasecmp(dot, ".a52")) return "5200";
+#ifdef A8_VCS
+    if (!strcasecmp(dot, ".a26")) return "2600";
+#endif
     if (!strcasecmp(dot, ".rom") || !strcasecmp(dot, ".bin")) {
         /* a 5200 cartridge by its last bytes (a8_raw_cart_is_5200) */
         /* (a peek: on the SD card, not the whole file loaded) */
         uint8_t tail[6];
         size_t size;
+#ifdef A8_VCS
+        /* a 2600 one by its size and vectors (vcs_host.cpp) - first: the
+         * 5200 test takes a cartridge it can't tell */
+        if (romfs_peek(path, -6, tail, sizeof(tail), &size) && size >= 2048 &&
+            vcs_raw_cart_is_2600(tail, (long)size)) return "2600";
+#endif
         if (romfs_peek(path, -6, tail, sizeof(tail), &size) && size >= 4096 && raw_5200(tail, size)) return "5200";
         return "CART";
     }
@@ -113,6 +123,9 @@ static bool supported(const char *path) {
     static const char *const exts[] = { ".xex", ".com", ".exe", ".car", ".rom",
                                         ".bin", ".a52", ".atr", ".xfd", ".zip" };
     for (const char *e : exts) if (strcasecmp(dot, e) == 0) return true;
+#ifdef A8_VCS
+    if (strcasecmp(dot, ".a26") == 0) return true;        /* the 2600 (vcs_host.cpp) */
+#endif
     return false;
 }
 
@@ -138,6 +151,9 @@ static const char *zip_kind(const char *path) {
     const char *dot = strrchr(e.name, '.');
     if (!dot) return "ZIP";
     if (!strcasecmp(dot, ".a52")) return "5200";
+#ifdef A8_VCS
+    if (!strcasecmp(dot, ".a26")) return "2600";
+#endif
     bool car = !strcasecmp(dot, ".car");
     if (!car && strcasecmp(dot, ".bin") && strcasecmp(dot, ".rom")) return "ZIP";
     if (!car && (e.usize < 4096 || e.usize > 40 * 1024)) return "ZIP";   /* 5200 carts: 4-40 KB */
