@@ -67,6 +67,10 @@ extern "C" const uint8_t *A8_MapFile(const char *path, int *len) {
     size_t size;
     if (strncmp(path, A8_UNZIP_PREFIX, strlen(A8_UNZIP_PREFIX)) == 0) p = a8_unzipped(&size);
     else if (!romfs_map(path, &p, &size)) p = nullptr;
+#ifdef A8_SD_FLASH_MAP
+    /* (the Duo XL: a cartridge from the card into the flash area, no PSRAM) */
+    if (!p && romfs_from_card(path)) p = a8_unzip_area_copy(path, &size);
+#endif
     if (!p) return nullptr;
     *len = (int)size;
     return p;

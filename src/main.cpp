@@ -299,6 +299,16 @@ void setup() {
         for (size_t i = 0; i <= n; i++) low[i] = (char)tolower((unsigned char)inner[i]);
         if (strstr(low, "osb") || strstr(low, "os-b") || strstr(low, "400-800")) start_as_800 = true;
     }
+#ifdef A8_SD_FLASH_MAP
+    /* A cartridge from the card (no PSRAM): into the flash area now, before
+     * the audio starts, as a zip's game - the core then maps it there
+     * (a8_files.cpp A8_MapFile; the same file again writes nothing). */
+    else if (dot && romfs_from_card(path) && (!strcasecmp(dot, ".car") || !strcasecmp(dot, ".rom") ||
+                                              !strcasecmp(dot, ".bin") || !strcasecmp(dot, ".a52"))) {
+        size_t sz;
+        if (!a8_unzip_area_copy(path, &sz)) Serial.printf("[a8] %s: not copied (bigger than the flash area?)\n", path);
+    }
+#endif
     /* a 5200 game: .a52, or a raw cartridge that looks like one (one that
      * can't be told is a 5200 one on the Duo 5200) */
 #ifdef PICO_5200

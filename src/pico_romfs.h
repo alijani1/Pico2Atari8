@@ -53,8 +53,11 @@ bool romfs_map(const char *path, const uint8_t **out, size_t *out_sz);
  * whole size in *size. For a look at a cartridge's ends (the game list)
  * without loading it. */
 bool romfs_peek(const char *path, long ofs, uint8_t *buf, size_t n, size_t *size);
-/* The SD card (A8_SD): the games come from it now (else the flash drive). */
+/* The SD card (A8_SD): the games come from it now (and the flash drive's
+ * not on it). */
 bool romfs_on_card(void);
+/* The SD card: `path` comes from it (else from the flash drive). */
+bool romfs_from_card(const char *path);
 /* The SD card: a file too big to load (A8_SD_CACHE_SIZE) as a stream that
  * reads the card as it goes (a disk image's sectors), or nullptr. */
 FILE *romfs_fopen_stream(const char *path);

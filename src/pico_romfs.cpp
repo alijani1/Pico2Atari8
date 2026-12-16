@@ -377,11 +377,29 @@ static bool list_folder(uint32_t cluster, const char *folder, int depth,
  * core asks (romfs_fopen_stream). A8_SD_CACHE_SIZE 0: every file that way
  * (a device with no PSRAM to spare).
  * USB drive mode shows the whole card (romfs_card_raw_open).
+ * Duo XL PCB (PICO_XL; 2026-12-16): its microSD on SPI0 - MISO 4, CS 5,
+ * SCK 6, MOSI 7 (GameAdapterRGBPico docs/DUO_XL_SCHEMATIC.md); no PSRAM
+ * (A8_SD_CACHE_SIZE / A8_SD_UNZIP_SIZE 0): files read from the card as the
+ * core asks, a zip unpacked into the flash area as from the flash drive, a
+ * cartridge copied there (a8_zip.cpp a8_unzip_area_copy).
+ * The card's games and the flash drive's are listed together (a path on both:
+ * the card's), as Pico2Arcade's.
  * TODO: disk writes. */
 #include <SD.h>
 #include <SPI.h>
 #ifndef A8_SD_SPI_MHZ
 #define A8_SD_SPI_MHZ 25
+#endif
+#ifdef PICO_XL
+#define SD_PIN_MISO 4
+#define SD_PIN_CS   5
+#define SD_PIN_SCK  6
+#define SD_PIN_MOSI 7
+#else
+#define SD_PIN_MISO PIN_SD_DAT0_MISO
+#define SD_PIN_CS   PIN_SD_DAT3_CS
+#define SD_PIN_SCK  PIN_SD_CLK
+#define SD_PIN_MOSI PIN_SD_CMD_MOSI
 #endif
 #ifndef A8_SD_CACHE_SIZE
 #define A8_SD_CACHE_SIZE (4u * 1024u * 1024u)
@@ -401,11 +419,13 @@ static bool sd_begin(void) {
     const bool ok = SD.begin(PIN_SD_CLK, PIN_SD_CMD_MOSI, PIN_SD_DAT0_MISO);
     Serial.printf("[romfs] SD card (SDIO): %s%c", ok ? "found" : "none", 10);
 #else
-    SPI.setRX(PIN_SD_DAT0_MISO);
-    SPI.setTX(PIN_SD_CMD_MOSI);
-    SPI.setSCK(PIN_SD_CLK);
-    const bool ok = SD.begin(PIN_SD_DAT3_CS, SD_SCK_MHZ(A8_SD_SPI_MHZ), SPI);
-    Serial.printf("[romfs] SD card (SPI, %d MHz): %s%c", A8_SD_SPI_MHZ, ok ? "found" : "none", 10);
+    const unsigned long t0 = millis();
+    SPI.setRX(SD_PIN_MISO);
+    SPI.setTX(SD_PIN_MOSI);
+    SPI.setSCK(SD_PIN_SCK);
+    const bool ok = SD.begin(SD_PIN_CS, SD_SCK_MHZ(A8_SD_SPI_MHZ), SPI);
+    Serial.printf("[romfs] SD card (SPI, %d MHz): %s (%lu ms)%c", A8_SD_SPI_MHZ, ok ? "found" : "none",
+                  (unsigned long)(millis() - t0), 10);
 #endif
     return ok;
 }
@@ -576,6 +596,12 @@ extern "C" FILE *romfs_fopen_stream(const char *path) {
 
 extern "C" void romfs_cache_reset(void) { sd_nfiles = 0; sd_used = 0; }
 extern "C" bool romfs_on_card(void) { return sd_on; }
+/* (`path` on the card: else the flash drive's) */
+static bool sd_has(const char *path) {
+    char p[128];
+    return sd_on && sd_find(path, p, sizeof(p));
+}
+extern "C" bool romfs_from_card(const char *path) { return sd_has(path); }
 
 /* The card's sectors as they are, for USB drive mode (pico_drive.cpp): the
  * PC gets the whole card, with its own file system, as PicoCartReader does.
@@ -596,7 +622,7 @@ extern "C" uint32_t romfs_card_raw_open(void) {
     static const int mhz[] = { A8_SD_SPI_MHZ, 12, 4 };
     for (int m : mhz) {
         if (m > A8_SD_SPI_MHZ) continue;
-        sd_raw = factory->newCard(SdSpiConfig(PIN_SD_DAT3_CS, DEDICATED_SPI, SD_SCK_MHZ(m), &SPI));
+        sd_raw = factory->newCard(SdSpiConfig(SD_PIN_CS, DEDICATED_SPI, SD_SCK_MHZ(m), &SPI));
         if (sd_raw && !sd_raw->errorCode()) {
             Serial.printf("[romfs] SD card as a USB drive: SPI %d MHz%c", m, 10);
             break;
@@ -622,6 +648,7 @@ extern "C" void romfs_card_raw_sync(void) {
 extern "C" FILE *romfs_fopen_stream(const char *path) { (void)path; return nullptr; }
 extern "C" void romfs_cache_reset(void) {}
 extern "C" bool romfs_on_card(void) { return false; }
+extern "C" bool romfs_from_card(const char *path) { (void)path; return false; }
 #endif
 
 /* The card (A8_SD) if there's one, and the flash drive (USB ROM drive mode
@@ -630,16 +657,34 @@ extern "C" bool romfs_init(void) {
 #ifdef A8_SD
     sd_on = sd_begin();
     const bool flash_ok = romfs_init_flash();
-    if (sd_on) Serial.printf("[romfs] games: the SD card%c", 10);
+    if (sd_on) Serial.printf("[romfs] games: the SD card (and the flash drive's)%c", 10);
     return sd_on || flash_ok;
 #else
     return romfs_init_flash();
 #endif
 }
 
+#ifdef A8_SD
+/* The flash drive's files after the card's: not one the card has at that
+ * path (it would be the card's), and not after the callback said stop. */
+struct SdFlashCtx { romfs_list_cb cb; void *ctx; bool more; };
+static bool sd_flash_entry(const char *path, const char *display, uint32_t size, void *c) {
+    SdFlashCtx *k = (SdFlashCtx *)c;
+    if (SD.exists(path)) return true;
+    return k->more = k->cb(path, display, size, k->ctx);
+}
+#endif
+
 extern "C" void romfs_list(romfs_list_cb cb, void *ctx) {
 #ifdef A8_SD
-    if (sd_on) { sd_list_dir("", 0, cb, ctx); return; }
+    if (sd_on) {
+        if (!sd_list_dir("", 0, cb, ctx) || !vol) return;
+        SdFlashCtx k = { cb, ctx, true };
+        char lfn[64];
+        lfn[0] = 0;
+        list_entries(vol + rootOfs, rootEntries, nullptr, 0, sd_flash_entry, &k, lfn, sizeof(lfn));
+        return;
+    }
 #endif
     if (!vol) return;
     char lfn[64];
@@ -649,14 +694,14 @@ extern "C" void romfs_list(romfs_list_cb cb, void *ctx) {
 
 extern "C" bool romfs_exists(const char *path) {
 #ifdef A8_SD
-    if (sd_on) { char p[128]; return sd_find(path, p, sizeof(p)); }
+    if (sd_has(path)) return true;
 #endif
     return find_file(path) != nullptr;
 }
 
 extern "C" bool romfs_map(const char *path, const uint8_t **out, size_t *out_sz) {
 #ifdef A8_SD
-    if (sd_on) return sd_map(path, out, out_sz);
+    if (sd_has(path)) return sd_map(path, out, out_sz);
 #endif
     const uint8_t *e = find_file(path);
     if (!e) return false;
@@ -675,7 +720,7 @@ extern "C" bool romfs_map(const char *path, const uint8_t **out, size_t *out_sz)
 
 extern "C" bool romfs_read(const char *path, uint8_t *buf, size_t cap, size_t *out_sz) {
 #ifdef A8_SD
-    if (sd_on) return sd_read(path, buf, cap, out_sz);
+    if (sd_has(path)) return sd_read(path, buf, cap, out_sz);
 #endif
     const uint8_t *e = find_file(path);
     if (!e) return false;
@@ -695,7 +740,7 @@ extern "C" bool romfs_read(const char *path, uint8_t *buf, size_t cap, size_t *o
 
 extern "C" bool romfs_slurp(const char *path, uint8_t **out, size_t *out_sz) {
 #ifdef A8_SD
-    if (sd_on) {                             /* (into RAM: small files only - the heap is small) */
+    if (sd_has(path)) {                      /* (into RAM: small files only - the heap is small) */
         char p[128];
         if (!sd_find(path, p, sizeof(p))) { Serial.printf("[romfs] not found: %s\n", path); return false; }
         File f = SD.open(p, FILE_READ);
@@ -740,7 +785,7 @@ extern "C" const char *romfs_where(void) {
 
 extern "C" bool romfs_peek(const char *path, long ofs, uint8_t *buf, size_t n, size_t *size) {
 #ifdef A8_SD
-    if (sd_on) return sd_peek(path, ofs, buf, n, size);
+    if (sd_has(path)) return sd_peek(path, ofs, buf, n, size);
 #endif
     const uint8_t *p;                        /* in place (as the list looked before) */
     size_t sz;

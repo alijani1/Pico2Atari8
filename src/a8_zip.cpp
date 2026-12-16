@@ -46,9 +46,13 @@ const uint8_t *a8_unzipped(size_t *size) {
     return a8_flash_read(A8_UNZIP_PHYS);
 }
 
-/* One 4 KB sector of the area. */
+/* One 4 KB sector of the area - written only if it differs (the same game
+ * again writes no flash: quicker, and no flash write holding the USB host
+ * and HDMI still). */
 static void write_sector(uint32_t index, const uint8_t *data) {
-    a8_flash_write_sector(A8_UNZIP_PHYS + index * 4096u, data);
+    const uint32_t phys = A8_UNZIP_PHYS + index * 4096u;
+    if (memcmp(a8_flash_read(phys), data, 4096) == 0) return;
+    a8_flash_write_sector(phys, data);
 }
 
 static void put_sector(uint32_t index, const uint8_t *data, void *) {
@@ -112,3 +116,39 @@ bool a8_unzip(const char *zip_path, char *inner_name, size_t inner_cap) {
     Serial.printf("[zip] unpacked %lu bytes in %lu ms\n", (unsigned long)written, (unsigned long)(millis() - t0));
     return true;
 }
+
+#ifdef A8_SD_FLASH_MAP
+/* A file on the card, copied into the unzip area as it is (sectors that
+ * differ only) and read there in place - a cartridge the core maps
+ * (a8_files.cpp A8_MapFile) on a board with no PSRAM to load it into (the Duo
+ * XL): in the heap only small ones fit. Not for a zip's game (that's in the
+ * area already). nullptr if it is bigger than the area. */
+const uint8_t *a8_unzip_area_copy(const char *path, size_t *size) {
+    static char copied[128];
+    static size_t copied_size = 0;
+    if (copied_size && !strcmp(copied, path)) { *size = copied_size; return a8_flash_read(A8_UNZIP_PHYS); }
+    uint8_t one;
+    size_t sz = 0;
+    if (!romfs_peek(path, 0, &one, 1, &sz) || sz == 0 || sz > A8_UNZIP_SIZE) return nullptr;
+    uint8_t *sec = (uint8_t *)malloc(4096);
+    if (!sec) return nullptr;
+    const uint32_t t0 = millis();
+    bool ok = true;
+    for (uint32_t done = 0; ok && done < sz; done += 4096) {
+        const size_t n = sz - done < 4096 ? sz - done : 4096;
+        size_t s;
+        memset(sec, 0xFF, 4096);
+        ok = romfs_peek(path, (long)done, sec, n, &s);
+        if (ok) write_sector(done / 4096, sec);
+    }
+    free(sec);
+    unzipped_size = 0;                        /* (the area holds this file now) */
+    Serial.printf("[zip] %s: %u bytes into the flash area %s in %lu ms\n", path, (unsigned)sz,
+                  ok ? "ok" : "FAILED", (unsigned long)(millis() - t0));
+    if (!ok) return nullptr;
+    snprintf(copied, sizeof(copied), "%s", path);
+    copied_size = sz;
+    *size = sz;
+    return a8_flash_read(A8_UNZIP_PHYS);
+}
+#endif

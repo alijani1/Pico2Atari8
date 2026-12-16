@@ -297,8 +297,9 @@ amp and PWM. `pio run -e fruitjam -t upload`, then open the serial monitor.
 | Button 3 | tap: up; hold: back | tap: on-screen keyboard; hold 1 s: the game list |
 
 **SD card** (`A8_SD`): with a microSD card in at power-on the game list
-comes from the card (the root and folders three deep, long names), else
-from the 1 MB flash drive as before. OS ROMs (`ATARIOSB.ROM`, `ATARIXL.ROM`,
+has the card's games (the root and folders three deep, long names) and
+the 1 MB flash drive's after them (a path on both: the card's); without one,
+the flash drive's as before. OS ROMs (`ATARIOSB.ROM`, `ATARIXL.ROM`,
 `5200.ROM`) are found on the card by name in any folder. A game's files up
 to 4 MB (`A8_SD_CACHE_SIZE`) are loaded into PSRAM and run from there; a
 zip is unpacked into PSRAM (3.5 MB, `A8_SD_UNZIP_SIZE`) - no flash write.
@@ -307,6 +308,12 @@ emulator asks. SPI at 25 MHz (`A8_SD_SPI_MHZ`; `A8_SD_SDIO` for 4-bit
 SDIO). Disks stay read-only. With a card in, USB drive mode shows the
 whole card to the PC (its own file system, as PicoCartReader); without
 one, the flash drive.
+The Duo XL PCB's microSD (SPI0: MISO 4, CS 5, SCK 6, MOSI 7) works the same
+way, without PSRAM: the files are read from the card as the emulator asks,
+a zip is unpacked into the 128 KB flash area as from the flash drive, and a
+cartridge is copied there and run in place (`A8_SD_FLASH_MAP`). Only the
+sectors that differ are written, so starting the same game again writes no
+flash.
 
 **USB gamepad / keyboard** (`A8_USB_HOST`): the USB-A ports take a gamepad
 and a keyboard (TinyUSB host over Pico-PIO-USB, a copy in
