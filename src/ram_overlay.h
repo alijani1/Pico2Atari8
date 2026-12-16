@@ -10,9 +10,9 @@ enum ram_overlay_t { RAM_OVERLAY_A8, RAM_OVERLAY_VCS };
 extern "C" {
 #endif
 
-/* Copy that machine's code (and for the 2600 its variables) into place:
- * before its first instruction runs. Once a game: going back to the list is
- * a reboot. */
+/* Copy that machine's code (and its variables) into place: before its first
+ * instruction runs. Once a game: going back to the list is a reboot. (The
+ * 8-bit's is also copied at boot, ram_overlay.cpp.) */
 void ram_overlay_load(enum ram_overlay_t which);
 
 #ifdef __cplusplus

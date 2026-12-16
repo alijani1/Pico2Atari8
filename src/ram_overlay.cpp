@@ -24,6 +24,16 @@ void ram_overlay_load(enum ram_overlay_t which) {
     Serial.printf("[ram] %s code into SRAM at %p: %u bytes\n",
                   which == RAM_OVERLAY_VCS ? "2600" : "8-bit", __ram_overlay_start, (unsigned)(to - from));
 }
+
+/* At boot, before setup() and either core's code: the 8-bit's in place, as
+ * the runtime had it before the overlay (its ANTIC / GTIA / POKEY variables
+ * zeroed and set, its code there) - so nothing that runs before a game
+ * meets SRAM the copy hasn't reached. A 2600 game copies its own over it. */
+__attribute__((constructor(101))) static void ram_overlay_boot(void) {
+    memcpy(__ram_overlay_start, __load_start_ovl_a8, (size_t)(__load_stop_ovl_a8 - __load_start_ovl_a8));
+    __dsb();
+    __isb();
+}
 #else
 void ram_overlay_load(enum ram_overlay_t which) { (void)which; }
 #endif
