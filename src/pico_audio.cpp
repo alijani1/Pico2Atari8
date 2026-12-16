@@ -107,6 +107,7 @@ static bool g_hdmi_wanted = A8_SOUND_HDMI;
 #endif
 static volatile bool g_dual = false;                   /* codec + HDMI (Auto, above) */
 static uint32_t g_hdup = 0;                            /* the HDMI copy's doubled samples (the report) */
+static uint32_t g_hdrop = 0;                           /* ... and left out, its ring full (the report) */
 static void dual_update(void) {
     const bool want = A8_SOUND_AUTO_BOTH && g_started && !g_hdmi && g_output_mode == 0
                       && a8_display_hdmi_audio();
@@ -340,7 +341,8 @@ static size_t __not_in_flash_func(push_s16_raw)(const void *data, size_t bytes) 
         if (s >  32767) s =  32767;
         if (s < -32768) s = -32768;
 #ifdef A8_HDMI_AUDIO
-        if (dual && hroom > 0) {                        /* (full: this one left out) */
+        if (dual && hroom <= 0) g_hdrop++;               /* (full: this one left out) */
+        if (dual && hroom > 0) {
             const int16_t hs = hmute ? 0 : (int16_t)s;
             g_hring[hhead++ % HDMI_RING] = hs;
             hroom--;
@@ -470,14 +472,18 @@ extern "C" void pico_audio_report(void) {
         last_gaps = gaps;
         return;
     }
-    char both[72] = "";
+    char both[144] = "";
     if (g_dual) {                        /* Auto on the XL: the HDMI copy too */
         static uint32_t last_gaps2 = 0;
         const uint32_t gaps = a8_display_hdmi_audio_gaps();
-        snprintf(both, sizeof(both), " + HDMI (ring %d, %lu doubled, %lu gaps)", (int)(g_hhead - g_htail),
-                 (unsigned long)g_hdup, (unsigned long)(gaps - last_gaps2));
+        uint32_t fmax = 0, fdry = 0;
+        a8_display_hdmi_audio_stats(&fmax, &fdry);
+        snprintf(both, sizeof(both), " + HDMI (ring %d, %lu doubled, %lu dropped, %lu gaps; feed max %lu us, %lu dry)",
+                 (int)(g_hhead - g_htail), (unsigned long)g_hdup, (unsigned long)g_hdrop,
+                 (unsigned long)(gaps - last_gaps2), (unsigned long)fmax, (unsigned long)fdry);
         last_gaps2 = gaps;
         g_hdup = 0;
+        g_hdrop = 0;
     }
 #else
     const char *both = "";

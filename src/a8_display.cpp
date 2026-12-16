@@ -867,11 +867,19 @@ static int hdmi_audio_frame = 0;                        /* the packets' frame co
 static int16_t hdmi_audio_prev = 0;
 
 /* Core 1: top the queue up from the sound ring. */
+static volatile uint32_t hdmi_feed_max_us = 0, hdmi_feed_dry = 0;   /* (the 5 s report) */
+static uint32_t hdmi_feed_last_us = 0;
 static void __no_inline_not_in_flash_func(hdmi_audio_feed)(void) {
+    const uint32_t now = time_us_32();
+    if (hdmi_feed_last_us && now - hdmi_feed_last_us > hdmi_feed_max_us) hdmi_feed_max_us = now - hdmi_feed_last_us;
+    hdmi_feed_last_us = now;
     const bool in_hsync = hstx_di_queue_get_hsync_active();
     while (hstx_di_queue_get_level() < HDMI_AUDIO_TARGET) {
         int16_t in[2];
-        if (pico_audio_hdmi_take(in, 2) < 2) return;      /* nothing due: the driver sends silence */
+        if (pico_audio_hdmi_take(in, 2) < 2) {            /* nothing due: the driver sends silence */
+            if (hstx_di_queue_get_level() < HDMI_AUDIO_TARGET / 4) hdmi_feed_dry++;
+            return;
+        }
         audio_sample_t f[4];
         int16_t a = in[0], b = in[1];
         f[0].left = f[0].right = (int16_t)((hdmi_audio_prev + a) / 2);
@@ -1485,6 +1493,12 @@ bool a8_display_set_hdmi_audio(bool on) {
 }
 bool a8_display_hdmi_audio(void) { return hdmi_started ? hdmi_audio_on : hdmi_audio_wanted; }   /* (before start: as it will) */
 uint32_t a8_display_hdmi_audio_gaps(void) { return hstx_di_queue_silence_count; }
+void a8_display_hdmi_audio_stats(uint32_t *feed_max_us, uint32_t *dry) {
+    *feed_max_us = hdmi_feed_max_us;
+    *dry = hdmi_feed_dry;
+    hdmi_feed_max_us = 0;
+    hdmi_feed_dry = 0;
+}
 #endif
 
 /* The serial monitor's V key: the next video mode (core 1 switches). */

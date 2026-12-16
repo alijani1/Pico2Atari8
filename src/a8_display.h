@@ -36,6 +36,9 @@ void a8_display_xl_watch(void);         /* core 1: HDMI stream restarts on the d
 bool a8_display_set_hdmi_audio(bool on);
 bool a8_display_hdmi_audio(void);
 uint32_t a8_display_hdmi_audio_gaps(void);
+/* Since the last call: the longest wait between core 1's sound feeds (us),
+ * and the feeds that found the sound ring empty with the queue short. */
+void a8_display_hdmi_audio_stats(uint32_t *feed_max_us, uint32_t *dry);
 #endif
 /* Step to the next HDMI video mode (serial monitor key V). */
 void a8_display_next_hdmi_mode(void);
