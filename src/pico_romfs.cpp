@@ -495,6 +495,9 @@ static bool sd_holder_dir(const char *nm) {
     return !strcasecmp(nm, "roms") || !strcasecmp(nm, "rom") || !strcasecmp(nm, "games") || !strcasecmp(nm, "game");
 }
 
+#ifdef A8_SD_FLASH_MAP
+static void card_rom_seen(const char *nm, const char *path);   /* (below: an OS ROM file on the card) */
+#endif
 static bool sd_list_dir(const char *dir, int depth, bool atari, romfs_list_cb cb, void *ctx) {
     File d = SD.open(dir[0] ? dir : "/");
     if (!d || !d.isDirectory()) return true;
@@ -513,8 +516,14 @@ static bool sd_list_dir(const char *dir, int depth, bool atari, romfs_list_cb cb
             e.close();
             if (in) more = sd_list_dir(path, depth + 1, atari || named, cb, ctx);
         } else if (!atari) {
+#ifdef A8_SD_FLASH_MAP
+            card_rom_seen(nm, path);
+#endif
             e.close();                           /* (the root's, a holder's: not the list's) */
         } else {
+#ifdef A8_SD_FLASH_MAP
+            card_rom_seen(nm, path);
+#endif
             char name[64];                       /* (nm is e's: kept past its close) */
             snprintf(name, sizeof(name), "%s", nm);
             sd_cur_path = path;                  /* (the callback reads it as it is) */
@@ -687,7 +696,86 @@ static_assert((A8_CARD_COPY_PHYS & ~0x3FFFFFu) == (A8_UNZIP_PHYS & ~0x3FFFFFu),
 extern "C" uint8_t *a8_screen_scratch(size_t *size);    /* a8_platform.c */
 static char card_copy_path[160];
 static uint32_t card_copy_size = 0;
-static bool card_copy_is(const char *path) { return card_copy_size && !strcmp(path, card_copy_path); }
+
+/* The OS ROM files (main.cpp emu_start asks for /ATARIOSB.ROM ...): most
+ * will have them only on the card. Seen by the game list's walk of the card
+ * (sd_list_dir: its folders, no walk of our own) and copied into the area's
+ * last 64 KB, 16 KB a slot, once the walk is done - when the flash drive
+ * hasn't them; the same file again writes nothing. Their card paths wait in
+ * the Atari screen buffer past its first 4 KB (idle, below the list's
+ * entries at its end; a8_menu.cpp) - no static RAM: on the XL it is the
+ * heap's, and 1.6 KB more of it crashed the list (2026-12-16). */
+static const uint32_t CARD_GAME_MAX = A8_CARD_COPY_SIZE - 0x10000u;
+static const uint32_t CARD_ROM_SLOT = 0x4000u;
+static const char *const CARD_ROMS[3] = { "ATARIOSB.ROM", "ATARIXL.ROM", "5200.ROM" };
+static uint8_t card_rom_seen_mask = 0;
+static uint16_t card_rom_size[3];          /* copied (bytes), 0: not */
+static char *card_rom_at(int i) {
+    size_t cap;
+    return (char *)a8_screen_scratch(&cap) + 4096 + i * 128;
+}
+static void card_rom_seen(const char *nm, const char *path) {
+    for (int i = 0; i < 3; i++) {
+        if ((card_rom_seen_mask & (1 << i)) || strcasecmp(nm, CARD_ROMS[i])) continue;
+        snprintf(card_rom_at(i), 128, "%s", path);
+        card_rom_seen_mask |= (uint8_t)(1 << i);
+    }
+}
+static int card_rom_index(const char *path) {
+    const char *p = path[0] == '/' ? path + 1 : path;
+    for (int i = 0; i < 3; i++) if (card_rom_size[i] && !strcasecmp(p, CARD_ROMS[i])) return i;
+    return -1;
+}
+static bool card_copy_is(const char *path) {
+    return (card_copy_size && !strcmp(path, card_copy_path)) || card_rom_index(path) >= 0;
+}
+
+/* The card's file `p` into flash at `phys` (up to `cap` bytes; sectors that
+ * differ only); its size, 0 if it failed. */
+static uint32_t card_copy_file(const char *p, uint32_t phys, uint32_t cap) {
+    const uint32_t t0 = millis();
+    uint32_t size = 0, written = 0;
+    bool ok = false;
+    File f = SD.open(p, FILE_READ);
+    if (f) {
+        size = (uint32_t)f.size();
+        /* (a sector's buffer: the Atari screen's first 4 KB, idle before the
+         * start - the heap has ~2.7 KB left after the list: malloc failed) */
+        size_t scap;
+        uint8_t *sec = a8_screen_scratch(&scap);
+        ok = scap >= 4096 && size > 0 && size <= cap;
+        for (uint32_t done = 0; ok && done < size; done += 4096) {
+            const uint32_t n = size - done < 4096 ? size - done : 4096;
+            memset(sec, 0xFF, 4096);
+            ok = f.read(sec, n) == n;
+            if (!ok) Serial.printf("[romfs] %s: read failed at %lu%c", p, (unsigned long)done, 10);
+            if (ok && memcmp(a8_flash_read(phys + done), sec, 4096) != 0) {
+                a8_flash_write_sector(phys + done, sec);
+                written += 4096;
+            }
+        }
+        f.close();
+    }
+    Serial.printf("[romfs] %s: %lu bytes from the card into flash 0x%06lx %s (%lu KB written) in %lu ms%c",
+                  p, (unsigned long)size, (unsigned long)phys,
+                  ok ? "ok" : (size > cap ? "TOO BIG" : "FAILED"),
+                  (unsigned long)(written / 1024), (unsigned long)(millis() - t0), 10);
+    return ok ? size : 0;
+}
+
+/* After the list's walk: the OS ROM files it saw, into flash. */
+static void card_copy_roms(void) {
+    for (int i = 0; i < 3; i++) {
+        card_rom_size[i] = 0;
+        if (!(card_rom_seen_mask & (1 << i))) continue;
+        char want[16];
+        snprintf(want, sizeof(want), "/%s", CARD_ROMS[i]);
+        if (find_file(want)) continue;                     /* (the flash drive's) */
+        card_rom_size[i] = (uint16_t)card_copy_file(card_rom_at(i),
+                               A8_CARD_COPY_PHYS + CARD_GAME_MAX + i * CARD_ROM_SLOT, CARD_ROM_SLOT);
+    }
+    card_rom_seen_mask = 0;
+}
 
 extern "C" bool romfs_card_to_flash(const char *path) {
     if (!sd_on) return true;
@@ -697,37 +785,10 @@ extern "C" bool romfs_card_to_flash(const char *path) {
         sd_on = false;                                  * the OS ROM lookups at the start searched it
         return true;                                    * with ~2.7 KB of heap left: the start froze */
     }
-    const uint32_t t0 = millis();
-    uint32_t size = 0, written = 0;
-    bool ok = false;
-    File f = SD.open(p, FILE_READ);
-    if (f) {
-        size = (uint32_t)f.size();
-        /* (a sector's buffer: the Atari screen's first 4 KB, idle before the
-         * start - the heap has ~2.7 KB left after the list: malloc failed) */
-        size_t cap;
-        uint8_t *sec = a8_screen_scratch(&cap);
-        ok = cap >= 4096 && size > 0 && size <= A8_CARD_COPY_SIZE;
-        for (uint32_t done = 0; ok && done < size; done += 4096) {
-            const uint32_t n = size - done < 4096 ? size - done : 4096;
-            memset(sec, 0xFF, 4096);
-            ok = f.read(sec, n) == n;
-            if (!ok) Serial.printf("[romfs] %s: read failed at %lu%c", p, (unsigned long)done, 10);
-            const uint32_t phys = A8_CARD_COPY_PHYS + done;
-            if (ok && memcmp(a8_flash_read(phys), sec, 4096) != 0) {
-                a8_flash_write_sector(phys, sec);
-                written += 4096;
-            }
-        }
-        f.close();
-    }
+    const uint32_t size = card_copy_file(p, A8_CARD_COPY_PHYS, CARD_GAME_MAX);
     SD.end();                                          /* the card is done with */
     sd_on = false;
-    Serial.printf("[romfs] %s: %lu bytes from the card into flash 0x%06lx %s (%lu KB written) in %lu ms%c",
-                  p, (unsigned long)size, (unsigned long)A8_CARD_COPY_PHYS,
-                  ok ? "ok" : (size > A8_CARD_COPY_SIZE ? "TOO BIG" : "FAILED"),
-                  (unsigned long)(written / 1024), (unsigned long)(millis() - t0), 10);
-    if (!ok) return false;
+    if (!size) return false;
     snprintf(card_copy_path, sizeof(card_copy_path), "%s", path);
     card_copy_size = size;
     return true;
@@ -735,7 +796,13 @@ extern "C" bool romfs_card_to_flash(const char *path) {
 
 /* The copy for `path`, in flash, if it is the game copied from the card. */
 static bool card_copy_map(const char *path, const uint8_t **out, size_t *out_sz) {
-    if (!card_copy_is(path)) return false;
+    const int r = card_rom_index(path);
+    if (r >= 0) {
+        *out = a8_flash_read(A8_CARD_COPY_PHYS + CARD_GAME_MAX + r * CARD_ROM_SLOT);
+        *out_sz = card_rom_size[r];
+        return true;
+    }
+    if (!card_copy_size || strcmp(path, card_copy_path)) return false;
     *out = a8_flash_read(A8_CARD_COPY_PHYS);
     *out_sz = card_copy_size;
     return true;
@@ -817,7 +884,11 @@ static bool sd_flash_entry(const char *path, const char *display, uint32_t size,
 extern "C" void romfs_list(romfs_list_cb cb, void *ctx) {
 #ifdef A8_SD
     if (sd_on) {
-        if (!sd_list_dir("", 0, false, cb, ctx) || !vol) return;
+        const bool more = sd_list_dir("", 0, false, cb, ctx);
+#ifdef A8_SD_FLASH_MAP
+        card_copy_roms();                        /* (the OS ROMs it saw: into flash) */
+#endif
+        if (!more || !vol) return;
         SdFlashCtx k = { cb, ctx, true };
         char lfn[64];
         lfn[0] = 0;
