@@ -225,6 +225,23 @@ static bool add_game(const char *path, const char *display, uint32_t size, void 
         Serial.printf("[menu] %-22s skipped: no Atari game inside (%lu ms)\n", path, (unsigned long)(millis() - t0));
         return true;
     }
+    /* The same game twice (the card's and the flash drive's - the card is
+     * listed first): one line, the later one's path (the flash drive's,
+     * which starts without a copy from the card) */
+    {
+        char nm[sizeof(games[0].name)];
+        strncpy(nm, display, sizeof(nm) - 1);
+        nm[sizeof(nm) - 1] = 0;
+        char *d = strrchr(nm, '.');
+        if (d && d != nm) *d = 0;
+        for (int i = 0; i < game_count; i++) {
+            if (strcasecmp(games[i].name, nm) || strcasecmp(games[i].kind, kind)) continue;
+            Serial.printf("[menu] %-22s the same as %s: this one listed%c", path, games[i].path, 10);
+            strncpy(games[i].path, path, sizeof(games[i].path) - 1);
+            games[i].path[sizeof(games[i].path) - 1] = 0;
+            return true;
+        }
+    }
     if (game_count >= MAX_GAMES) return false;
     Game &g = games[game_count++];
     strncpy(g.path, path, sizeof(g.path) - 1);

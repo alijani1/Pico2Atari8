@@ -58,6 +58,10 @@ bool romfs_peek(const char *path, long ofs, uint8_t *buf, size_t n, size_t *size
 bool romfs_on_card(void);
 /* The SD card: `path` comes from it (else from the flash drive). */
 bool romfs_from_card(const char *path);
+/* The Duo XL (A8_SD_FLASH_MAP): the picked game, if it is on the card, copied
+ * into flash and the card shut - from then on `path` is that copy (true:
+ * copied, or not on the card). */
+bool romfs_card_to_flash(const char *path);
 /* The SD card: a file too big to load (A8_SD_CACHE_SIZE) as a stream that
  * reads the card as it goes (a disk image's sectors), or nullptr. */
 FILE *romfs_fopen_stream(const char *path);

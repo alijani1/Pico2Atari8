@@ -279,6 +279,20 @@ void setup() {
     pico_audio_menu_sound(0, 0);
     romfs_cache_reset();               /* (the SD card: the list's zips out of PSRAM) */
 #endif
+#ifdef A8_SD_FLASH_MAP
+    /* The Duo XL: a game from the card copied into flash first, and the card
+     * shut for any game - it then starts as one from the flash drive (pico_romfs.cpp
+     * romfs_card_to_flash). */
+    if (romfs_from_card(path)) show_message("Loading from the card...", nullptr, false);
+    {
+        if (!romfs_card_to_flash(path)) {   /* (and the card shut, wherever the game is) */
+            show_message("Can't read this game from the card.", "MENU: the game list", false);
+            while (a8_input_menu() & A8M_BACK) delay(10);
+            while (!(a8_input_menu() & A8M_BACK)) delay(10);
+            handoff_relaunch_arcade();
+        }
+    }
+#endif
     strncpy(game_file, path, sizeof(game_file) - 1);
     a8_settings_set_game(path);        /* its own settings (the zip's path for a zip) */
     /* the default machine, or the other one if picked with SELECT; a
