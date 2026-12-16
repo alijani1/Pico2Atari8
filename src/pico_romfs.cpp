@@ -477,7 +477,25 @@ static bool sd_find(const char *path, char *out, size_t cap) {
     return sd_search("", p, SD_LIST_DEPTH, out, cap);
 }
 
-static bool sd_list_dir(const char *dir, int depth, romfs_list_cb cb, void *ctx) {
+/* The card's folders the list looks in: the root and the folders that hold
+ * folders (roms, games) are passed through; files only from folders named
+ * for an Atari (Atari800, Atari5200, Atari2600, a8 ...) - a card holds every
+ * system's games (2200 files on the bench card, 44 of them Atari: the rest
+ * took most of the list's 40 s, 2026-12-16). */
+static bool sd_name_has(const char *nm, const char *s) {
+    const size_t n = strlen(s);
+    for (const char *p = nm; *p; p++) if (!strncasecmp(p, s, n)) return true;
+    return false;
+}
+static bool sd_atari_named(const char *nm) {
+    return sd_name_has(nm, "atari") || sd_name_has(nm, "5200") || sd_name_has(nm, "2600") ||
+           sd_name_has(nm, "800") || !strcasecmp(nm, "a8") || !strcasecmp(nm, "xex");
+}
+static bool sd_holder_dir(const char *nm) {
+    return !strcasecmp(nm, "roms") || !strcasecmp(nm, "rom") || !strcasecmp(nm, "games") || !strcasecmp(nm, "game");
+}
+
+static bool sd_list_dir(const char *dir, int depth, bool atari, romfs_list_cb cb, void *ctx) {
     File d = SD.open(dir[0] ? dir : "/");
     if (!d || !d.isDirectory()) return true;
     bool more = true;
@@ -489,8 +507,13 @@ static bool sd_list_dir(const char *dir, int depth, romfs_list_cb cb, void *ctx)
         const bool is_dir = e.isDirectory();
         const uint32_t size = (uint32_t)e.size();
         if (is_dir) {
+            /* (decided before e's close: nm is e's, freed with it) */
+            const bool named = sd_atari_named(nm);
+            const bool in = depth < SD_LIST_DEPTH && (named || sd_holder_dir(nm));
             e.close();
-            if (depth < SD_LIST_DEPTH) more = sd_list_dir(path, depth + 1, cb, ctx);
+            if (in) more = sd_list_dir(path, depth + 1, atari || named, cb, ctx);
+        } else if (!atari) {
+            e.close();                           /* (the root's, a holder's: not the list's) */
         } else {
             char name[64];                       /* (nm is e's: kept past its close) */
             snprintf(name, sizeof(name), "%s", nm);
@@ -713,7 +736,7 @@ static bool sd_flash_entry(const char *path, const char *display, uint32_t size,
 extern "C" void romfs_list(romfs_list_cb cb, void *ctx) {
 #ifdef A8_SD
     if (sd_on) {
-        if (!sd_list_dir("", 0, cb, ctx) || !vol) return;
+        if (!sd_list_dir("", 0, false, cb, ctx) || !vol) return;
         SdFlashCtx k = { cb, ctx, true };
         char lfn[64];
         lfn[0] = 0;

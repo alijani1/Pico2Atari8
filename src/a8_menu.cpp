@@ -134,11 +134,44 @@ static bool supported(const char *path) {
  * "5200" for a 5200 game (an .a52; a .car of a 5200 type or a .bin / .rom
  * that looks like one - unpacked here just to see its ends), else "ZIP".
  * nullptr = not an Atari game. */
+static uint32_t list_files = 0, list_zips_read = 0, list_cd_only = 0;   /* (the scan's log) */
 static const char *zip_kind(const char *path) {
     size_t cap;
-    uint8_t *buf = a8_display_scratch(&cap);       /* idle until a game starts */
+    uint8_t *buf;
     const uint8_t *zip;
     size_t zsize;
+#ifdef A8_SD
+    /* From the card: first its central directory alone (the end of the zip)
+     * for a8z_is_game - an arcade zip, or anything else not an Atari game,
+     * is passed by without reading it whole (the Duo XL's list took a minute
+     * with a full card, 2026-12-16). As a zip of its own: the directory, then
+     * the end record pointing at it (offset 0). */
+    if (romfs_from_card(path)) {
+        uint8_t eocd[22];
+        size_t fsz;
+        if (!romfs_peek(path, -22, eocd, sizeof(eocd), &fsz)) return nullptr;
+        const uint32_t sig = eocd[0] | eocd[1] << 8 | eocd[2] << 16 | (uint32_t)eocd[3] << 24;
+        const uint32_t cds = eocd[12] | eocd[13] << 8 | eocd[14] << 16 | (uint32_t)eocd[15] << 24;
+        const uint32_t cdo = eocd[16] | eocd[17] << 8 | eocd[18] << 16 | (uint32_t)eocd[19] << 24;
+        /* (into the heap, not the canvas: the screen keeps showing the
+         * scan - a canvas lent out shows black, a8_display.cpp) */
+        if (sig == 0x06054b50u && cds <= 16384 && cdo + cds <= fsz) {   /* (no zip comment) */
+            uint8_t *cd = (uint8_t *)malloc(cds + 22);
+            if (cd) {
+                size_t s;
+                const bool got = romfs_peek(path, (long)cdo, cd, cds, &s);
+                memcpy(cd + cds, eocd, sizeof(eocd));
+                memset(cd + cds + 16, 0, 4);
+                const bool game = got && a8z_is_game(cd, cds + 22);
+                free(cd);
+                list_cd_only++;
+                if (!game) return nullptr;
+            }
+        }
+        list_zips_read++;
+    }
+#endif
+    buf = a8_display_scratch(&cap);                /* idle until a game starts */
     if (romfs_map(path, &zip, &zsize)) {
         /* the whole scratch is free for unpacking */
     } else {
@@ -166,11 +199,30 @@ static const char *zip_kind(const char *path) {
     return raw_5200(tail, e.usize) ? "5200" : "ZIP";
 }
 
+/* The scan's progress on the screen (a card with many files takes a while):
+ * twice a second. */
+static unsigned long list_shown_at = 0;
+static void list_progress(void) {
+    if (millis() - list_shown_at < 500) return;
+    list_shown_at = millis();
+    TFT_eSPI &tft = a8_tft();
+    tft.fillScreen(TFT_BLACK);                     /* (the canvas whole again: shown) */
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.setTextSize(1);
+    tft.setCursor(12, 100);
+    tft.printf("Reading %s...", romfs_where());
+    tft.setCursor(12, 116);
+    tft.printf("%lu files, %d games", (unsigned long)list_files, game_count);
+}
+
 static bool add_game(const char *path, const char *display, uint32_t size, void *) {
+    list_files++;
+    list_progress();
     if (!supported(path) || size == 0) return true;
+    const unsigned long t0 = millis();
     const char *kind = kind_of(path);
     if (!strcasecmp(kind, "ZIP") && !(kind = zip_kind(path))) {
-        Serial.printf("[menu] %-22s skipped: no Atari game inside\n", path);
+        Serial.printf("[menu] %-22s skipped: no Atari game inside (%lu ms)\n", path, (unsigned long)(millis() - t0));
         return true;
     }
     if (game_count >= MAX_GAMES) return false;
@@ -346,7 +398,9 @@ const char *a8_menu_pick(void) {
     romfs_list(add_game, nullptr);
     qsort(games, game_count, sizeof(Game), by_name);
     found = game_count;
-    Serial.printf("[menu] %d games (%lu ms)\n", found, (unsigned long)(millis() - t0));
+    Serial.printf("[menu] %d games (%lu ms; %lu files seen, %lu zips by their directory, %lu read whole)\n", found,
+                  (unsigned long)(millis() - t0), (unsigned long)list_files, (unsigned long)list_cd_only,
+                  (unsigned long)list_zips_read);
     const int settings_row = game_count;
     Game &settings = games[game_count++];
     settings.path[0] = 0;
