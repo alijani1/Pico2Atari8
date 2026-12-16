@@ -453,8 +453,18 @@ static bool sd_search(const char *dir, const char *name, int depth, char *out, s
     return found;
 }
 
+/* The file the list is at (sd_list_dir), open, while its callback looks at
+ * it (the game list: a zip's or cartridge's kind) - read from it as it is.
+ * Each lookup by path reads the folder from the start (FAT), so finding and
+ * opening every listed file again took a folder of n files ~n * n entry
+ * reads: the Duo XL's list came up after ~30 s with a full card (2026-12-16). */
+static const char *sd_cur_path = nullptr;
+static File *sd_cur_file = nullptr;
+static bool sd_is_cur(const char *path) { return sd_cur_file && !strcmp(path, sd_cur_path); }
+
 /* The card's path for `path`: as it is, or - a name alone - found by name. */
 static bool sd_find(const char *path, char *out, size_t cap) {
+    if (sd_is_cur(path)) { snprintf(out, cap, "%s", path); return true; }
     if (SD.exists(path)) { snprintf(out, cap, "%s", path); return true; }
     const char *p = path[0] == '/' ? path + 1 : path;
     if (strchr(p, '/')) return false;
@@ -478,9 +488,19 @@ static bool sd_list_dir(const char *dir, int depth, romfs_list_cb cb, void *ctx)
         if (snprintf(path, sizeof(path), "%s/%s", dir, nm) >= (int)sizeof(path)) { e.close(); continue; }
         const bool is_dir = e.isDirectory();
         const uint32_t size = (uint32_t)e.size();
-        e.close();
-        if (is_dir) { if (depth < SD_LIST_DEPTH) more = sd_list_dir(path, depth + 1, cb, ctx); }
-        else more = cb(path, nm, size, ctx);
+        if (is_dir) {
+            e.close();
+            if (depth < SD_LIST_DEPTH) more = sd_list_dir(path, depth + 1, cb, ctx);
+        } else {
+            char name[64];                       /* (nm is e's: kept past its close) */
+            snprintf(name, sizeof(name), "%s", nm);
+            sd_cur_path = path;                  /* (the callback reads it as it is) */
+            sd_cur_file = &e;
+            more = cb(path, name, size, ctx);
+            sd_cur_file = nullptr;
+            sd_cur_path = nullptr;
+            e.close();
+        }
     }
     d.close();
     return more;
@@ -519,6 +539,13 @@ static bool sd_map(const char *path, const uint8_t **out, size_t *out_sz) {
 }
 
 static bool sd_read(const char *path, uint8_t *buf, size_t cap, size_t *out_sz) {
+    if (sd_is_cur(path)) {
+        File &f = *sd_cur_file;
+        const size_t size = f.size();
+        const bool ok = size && size <= cap && f.seek(0) && f.read(buf, size) == size;
+        if (ok) *out_sz = size;
+        return ok;
+    }
     char p[128];
     if (!sd_find(path, p, sizeof(p))) return false;
     File f = SD.open(p, FILE_READ);
@@ -531,6 +558,14 @@ static bool sd_read(const char *path, uint8_t *buf, size_t cap, size_t *out_sz) 
 }
 
 static bool sd_peek(const char *path, long ofs, uint8_t *buf, size_t n, size_t *size) {
+    if (sd_is_cur(path)) {
+        File &f = *sd_cur_file;
+        const long sz = (long)f.size();
+        const long at = ofs < 0 ? sz + ofs : ofs;
+        const bool ok = at >= 0 && at + (long)n <= sz && f.seek((uint32_t)at) && f.read(buf, n) == n;
+        if (ok) *size = (size_t)sz;
+        return ok;
+    }
     char p[128];
     if (!sd_find(path, p, sizeof(p))) return false;
     File f = SD.open(p, FILE_READ);

@@ -326,10 +326,11 @@ const char *a8_menu_auto(const char *want, int *index) {
 
 const char *a8_menu_pick(void) {
     game_count = 0;
+    const unsigned long t0 = millis();
     romfs_list(add_game, nullptr);
     qsort(games, game_count, sizeof(Game), by_name);
     found = game_count;
-    Serial.printf("[menu] %d games\n", found);
+    Serial.printf("[menu] %d games (%lu ms)\n", found, (unsigned long)(millis() - t0));
     const int settings_row = game_count;
     Game &settings = games[game_count++];
     settings.path[0] = 0;
