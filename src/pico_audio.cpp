@@ -106,7 +106,7 @@ static bool g_hdmi_wanted = A8_SOUND_HDMI;
 #endif
 #endif
 static volatile bool g_dual = false;                   /* codec + HDMI (Auto, above) */
-static uint32_t g_hstretch_acc = 0;                    /* 16.16: the HDMI copy's extra samples */
+static uint32_t g_hdup = 0;                            /* the HDMI copy's doubled samples (the report) */
 static void dual_update(void) {
     const bool want = A8_SOUND_AUTO_BOTH && g_started && !g_hdmi && g_output_mode == 0
                       && a8_display_hdmi_audio();
@@ -316,13 +316,19 @@ static size_t __not_in_flash_func(push_s16_raw)(const void *data, size_t bytes) 
     const bool dual = g_dual;
     uint32_t hhead = g_hhead;
     int hroom = 0;
-    uint32_t hstep = 0;
+    /* (One sample twice only when the ring runs low - under a quarter - and
+     * once per push at most, as Pico2Arcade's pico_audio_push. Was: twice
+     * now and then whenever under half full, more the emptier; the list's
+     * music comes in bursts from the input polling, so the ring was under
+     * half most of the time and samples were doubled all along - the menu
+     * music over HDMI not clean, the speaker fine, 2026-12-16.) */
+    bool hdup = false;
     if (dual) {
         int hq = (int)(hhead - g_htail);
         if (hq < 0) hq = 0;
         if (hq > HDMI_RING) hq = HDMI_RING;
         hroom = HDMI_RING - hq;
-        hstep = hq < HDMI_RING / 2 ? (uint32_t)(HDMI_RING / 2 - hq) * (65536 / 2) / (HDMI_RING / 2) : 0;
+        hdup = hq < HDMI_RING / 4;
     }
     const bool hmute = !g_amp_on;
 #endif
@@ -338,11 +344,7 @@ static size_t __not_in_flash_func(push_s16_raw)(const void *data, size_t bytes) 
             const int16_t hs = hmute ? 0 : (int16_t)s;
             g_hring[hhead++ % HDMI_RING] = hs;
             hroom--;
-            g_hstretch_acc += hstep;
-            if (g_hstretch_acc >= 65536) {
-                g_hstretch_acc -= 65536;
-                if (hroom > 0) { g_hring[hhead++ % HDMI_RING] = hs; hroom--; }
-            }
+            if (hdup && hroom > 0) { g_hring[hhead++ % HDMI_RING] = hs; hroom--; hdup = false; g_hdup++; }
         }
 #endif
         uint32_t w = (uint16_t)s | ((uint32_t)(uint16_t)s << 16);
@@ -468,12 +470,23 @@ extern "C" void pico_audio_report(void) {
         last_gaps = gaps;
         return;
     }
+    char both[72] = "";
+    if (g_dual) {                        /* Auto on the XL: the HDMI copy too */
+        static uint32_t last_gaps2 = 0;
+        const uint32_t gaps = a8_display_hdmi_audio_gaps();
+        snprintf(both, sizeof(both), " + HDMI (ring %d, %lu doubled, %lu gaps)", (int)(g_hhead - g_htail),
+                 (unsigned long)g_hdup, (unsigned long)(gaps - last_gaps2));
+        last_gaps2 = gaps;
+        g_hdup = 0;
+    }
+#else
+    const char *both = "";
 #endif
     Serial.printf("[audio] %d Hz, ring low %d of %d samples, %lu stretched, %lu under-runs, "
-                  "volume %d %%, %s%s\n",
+                  "volume %d %%, %s%s%s\n",
                   g_sample_rate, minq > RING_SAMPLES ? -1 : minq, RING_SAMPLES,
                   (unsigned long)str, (unsigned long)under, g_volume_pct,
-                  output_name(g_codec.output()), g_amp_on ? "" : " (muted)");
+                  output_name(g_codec.output()), both, g_amp_on ? "" : " (muted)");
 }
 
 #else   /* PWM */
@@ -760,6 +773,13 @@ extern "C" void pico_audio_menu_beep(void) {
 
 extern "C" void pico_audio_menu_poll(void) {
     if (!g_menu) return;
+#ifdef A8_HDMI_AUDIO
+    {                                    /* (the list's sound in the log too: every 5 s) */
+        static uint32_t last = 0;
+        const uint32_t now = millis();
+        if (now - last >= 5000) { if (last) pico_audio_report(); last = now; }
+    }
+#endif
 #ifdef PICO_FRUITJAM
     pico_audio_poll();                   /* the headphone jack, as in a game */
 #endif
