@@ -82,8 +82,15 @@ static volatile int      g_min_queued = 1 << 30;
  * 44100 Hz. The emulator is paced by this ring as by the I2S one. I2S is
  * stopped and the codec muted meanwhile: two outputs would run off two
  * clocks (the crystal, the HDMI pixel clock) and drift apart. */
-static const int HDMI_RING = 512;                      /* 23 ms; the packet queue adds 18 */
-static int16_t   g_hring[HDMI_RING];
+static const int HDMI_RING_DEFAULT = 512;              /* 23 ms; the packet queue adds 18 */
+static int16_t   g_hring_mem[HDMI_RING_DEFAULT];
+/* The ring, or a bigger one a game lends (pico_audio_hdmi_ring: the 2600's,
+ * whose sound comes a frame - ~368 samples - at a time, near real time, so
+ * 512 left it full one moment, dry the next: the TV dropped the sound and
+ * the picture, Duo XL 2026-12-16). A power of two. */
+static int16_t *volatile g_hring = g_hring_mem;
+static volatile int g_hring_n = HDMI_RING_DEFAULT;
+#define HDMI_RING g_hring_n
 static volatile uint32_t g_hhead = 0, g_htail = 0;     /* core 0 writes, core 1 reads */
 static volatile bool g_hdmi = false;
 /* Before pico_audio_init: where the sound is to go (Settings > Sound
@@ -248,13 +255,13 @@ static size_t __not_in_flash_func(push_hdmi)(const int16_t *samples, size_t nsam
         int32_t s = (g_dc_y1 >> 8) * gain / 10000;
         if (s >  32767) s =  32767;
         if (s < -32768) s = -32768;
-        g_hring[head++ % HDMI_RING] = (int16_t)s;
+        g_hring[head++ & (HDMI_RING - 1)] = (int16_t)s;
         room--;
         written++;
         g_stretch_acc += step;
         if (g_stretch_acc >= 65536) {
             g_stretch_acc -= 65536;
-            if (room > 0) { g_hring[head++ % HDMI_RING] = (int16_t)s; room--; g_stretched++; }
+            if (room > 0) { g_hring[head++ & (HDMI_RING - 1)] = (int16_t)s; room--; g_stretched++; }
         }
     }
     __dmb();                             /* the samples before the index (core 1 reads) */
@@ -267,9 +274,26 @@ extern "C" size_t __not_in_flash_func(pico_audio_hdmi_take)(int16_t *dst, size_t
     uint32_t tail = g_htail, avail = g_hhead - tail;
     __dmb();
     if (avail < n) return 0;
-    for (size_t i = 0; i < n; i++) dst[i] = g_hring[tail++ % HDMI_RING];
+    for (size_t i = 0; i < n; i++) dst[i] = g_hring[tail++ & (HDMI_RING - 1)];
     g_htail = tail;
     return n;
+}
+
+/* A game's own, bigger HDMI ring (n a power of two; the 2600: vcs_host.cpp,
+ * in the 8-bit machine's idle RAM). The indexes go on as they were (core 1
+ * may be taking meanwhile): what was queued is read from the new buffer -
+ * a moment's noise at the game's start, then the ring as before. */
+extern "C" void pico_audio_hdmi_ring(int16_t *buf, int n) {
+#ifdef A8_HDMI_AUDIO
+    if (!buf || n < HDMI_RING_DEFAULT || (n & (n - 1))) return;
+    memset(buf, 0, (size_t)n * sizeof(int16_t));
+    g_hring = buf;
+    __dmb();
+    g_hring_n = n;
+    __dmb();
+#else
+    (void)buf; (void)n;
+#endif
 }
 
 /* Sound to HDMI or back to the Fruit Jam's codec. */
@@ -347,9 +371,9 @@ static size_t __not_in_flash_func(push_s16_raw)(const void *data, size_t bytes) 
         if (dual && hroom <= 0) g_hdrop++;               /* (full: this one left out) */
         if (dual && hroom > 0) {
             const int16_t hs = hmute ? 0 : (int16_t)s;
-            g_hring[hhead++ % HDMI_RING] = hs;
+            g_hring[hhead++ & (HDMI_RING - 1)] = hs;
             hroom--;
-            if (hdup && hroom > 0) { g_hring[hhead++ % HDMI_RING] = hs; hroom--; hdup = false; g_hdup++; }
+            if (hdup && hroom > 0) { g_hring[hhead++ & (HDMI_RING - 1)] = hs; hroom--; hdup = false; g_hdup++; }
         }
 #endif
         uint32_t w = (uint16_t)s | ((uint32_t)(uint16_t)s << 16);

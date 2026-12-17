@@ -72,6 +72,8 @@ void    pico_audio_set_hdmi(int on);
 void    pico_audio_toggle_hdmi(void);
 /* Core 1: n samples (all or none) for the HDMI packets. */
 size_t  pico_audio_hdmi_take(int16_t *dst, size_t n);
+/* A game's own, bigger ring for the HDMI copy (n a power of two, >= 512). */
+void    pico_audio_hdmi_ring(int16_t *buf, int n);
 #endif
 #endif
 

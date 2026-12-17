@@ -235,6 +235,13 @@ void vcs_game_start(const char *path) {
     raw = (uint8_t *)emu_Malloc(VCS_MAX_FRAME_SAMPLES);
     pcm = (int16_t *)emu_Malloc(VCS_MAX_FRAME_SAMPLES * 2);
     if (!file || !raw || !pcm) return;         /* (emu_Malloc logged it) */
+    /* The HDMI copy's ring 2048 samples (93 ms), not 512: this sound comes a
+     * frame at a time (~368 samples) with the core near real time - 512 was
+     * full one moment, dry the next, and the TV dropped out (Duo XL bench). */
+#ifdef A8_HDMI_AUDIO
+    int16_t *hring = (int16_t *)emu_Malloc(2048 * 2);
+    if (hring) pico_audio_hdmi_ring(hring, 2048);
+#endif
     memcpy(file, path, len + 1);
     vcs_Start(file);
     /* (vcs_Start sets the TV type again - a PAL game: its 228 lines from row
