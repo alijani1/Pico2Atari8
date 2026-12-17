@@ -430,8 +430,8 @@ static void draw_hint(int pos) {
 #else
     const char *t = eight ? (a8_settings.machine_800 ? "FIRE: play   SELECT: 800XL   GREEN: settings"
                                                      : "FIRE: play   SELECT: 400/800   GREEN: settings")
-                  : game ? (tabs_on() ? "FIRE: play   GREEN: settings   YELLOW: tab" : "FIRE: play   GREEN: settings")
-                  : (tabs_on() ? "FIRE: open   YELLOW: tab" : "FIRE: open");
+                  : game ? (tabs_on() ? "FIRE: play   GREEN: settings   < >: tab" : "FIRE: play   GREEN: settings")
+                  : (tabs_on() ? "FIRE: open   < > or YELLOW: tab" : "FIRE: open");
     if (t == shown) return;
     shown = t;
     TFT_eSPI &tft = a8_tft();
@@ -592,6 +592,9 @@ const char *a8_menu_pick(void) {
     draw_frame();
     int sel = 0, top = 0;
     bool yellow_was = true;                        /* one still down from before: not a press */
+    uint8_t lr_was = A8M_LEFT | A8M_RIGHT;         /* (the same for the stick) */
+    uint8_t lr_released = 0;
+    uint32_t lr_released_at = 0;
     draw_list(top, sel);
     if (found == 0) draw_empty();
 
@@ -610,9 +613,18 @@ const char *a8_menu_pick(void) {
         /* up / down; the side (shoulder) buttons a page up / down - not
          * the stick's left / right */
         a8_input_menu_paging(true);
-        uint8_t b = a8_input_menu() & ~(A8M_LEFT | A8M_RIGHT);
+        const uint8_t raw = a8_input_menu();
+        uint8_t b = raw & ~(A8M_LEFT | A8M_RIGHT);
         b |= a8_input_menu_page();
         a8_input_menu_paging(false);
+        /* the stick's (Joy-Con's, D-pad's) left / right: the tab before /
+         * after - a new push only, not repeated while held */
+        const uint8_t lr = raw & (A8M_LEFT | A8M_RIGHT);
+        uint8_t lr_new = lr & ~lr_was;
+        if (lr_was & ~lr) { lr_released = lr_was & ~lr; lr_released_at = millis(); }
+        if (millis() - lr_released_at < OVERSHOOT_MS)   /* (a self-centring stick's spring back) */
+            lr_new &= ~((lr_released & A8M_LEFT ? A8M_RIGHT : 0) | (lr_released & A8M_RIGHT ? A8M_LEFT : 0));
+        lr_was = lr;
         uint8_t pressed = b & ~prev;
         uint32_t now = millis();
         uint8_t let_go = prev & ~b & (A8M_UP | A8M_DOWN | A8M_LEFT | A8M_RIGHT);
@@ -641,12 +653,13 @@ const char *a8_menu_pick(void) {
             while (a8_input_menu() & A8M_BACK) delay(10);
             handoff_exit_to_cartreader();
         }
-        /* Yellow: the next tab (one with games), the same game kept if
-         * it's in that one too */
+        /* Yellow / the stick's right: the next tab (one with games), left:
+         * the one before; the same game kept if it's in that one too */
         const bool yellow = a8_input_menu_yellow();
-        if (yellow && !yellow_was && tabs_on()) {
+        const int tab_dir = (yellow && !yellow_was) || (lr_new & A8M_RIGHT) ? 1 : (lr_new & A8M_LEFT) ? -1 : 0;
+        if (tab_dir && tabs_on()) {
             const int keep = view_at(sel);
-            do tab = (tab + 1) % TABS; while (tab != TAB_ALL && !tab_count[tab]);
+            do tab = (tab + (tab_dir > 0 ? 1 : TABS - 1)) % TABS; while (tab != TAB_ALL && !tab_count[tab]);
             sel = view_pos(keep);
             if (sel < 0) sel = 0;
             const int n = view_n();
@@ -692,6 +705,8 @@ const char *a8_menu_pick(void) {
                 draw_frame();
                 draw_list(top, sel);
                 prev = 0xFF;
+                lr_was = A8M_LEFT | A8M_RIGHT;
+                yellow_was = true;
                 continue;
             }
             if (pressed & (A8M_OK | A8M_ALT)) {
@@ -704,6 +719,8 @@ const char *a8_menu_pick(void) {
                     draw_list(top, sel);
                     if (found == 0) draw_empty();
                     prev = 0xFF;
+                    lr_was = A8M_LEFT | A8M_RIGHT;
+                    yellow_was = true;
                     continue;
                 }
                 if (idx == drive_row) pico_drive_request();  /* reboots into drive mode */
