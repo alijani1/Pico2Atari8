@@ -30,6 +30,7 @@
 #include "a8_gamecfg.h"
 #include "a8_version.h"
 #include "vcs_host.h"
+#include "pico_paddles.h"                /* paddles_report: the 2600's 5 s line */
 #include "ram_overlay.h"
 #ifdef A8_HEADLESS
 #include <hardware/structs/watchdog.h>
@@ -435,6 +436,7 @@ static void loop_2600(void) {
 #if defined(PICO_FRUITJAM) || defined(PICO_XL)
         pico_audio_report();       /* (the XL: its HDMI copy's ring, gaps and dry feeds - a TV drop-out) */
 #endif
+        paddles_report();          /* (a paddle's noise: held still, its counts' spread) */
         busy = frames = 0;
         last = now;
     }
