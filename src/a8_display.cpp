@@ -1232,7 +1232,41 @@ static void __not_in_flash_func(lcd_push)(bool game) {
  * rows each frame: bench 2026-12-16, gone with no LCD pushes; Pico2Arcade
  * saw the same). Off: the panel keeps what it showed before the game. */
 static volatile bool lcd_in_game = true;
-void a8_display_set_lcd_in_game(bool on) { lcd_in_game = on; }
+/* (off: a note on the panel instead, as Pico2Arcade's xl_lcd_hdmi_note -
+ * drawn once by core 1, and again after a menu over the game has been on
+ * the panel; on again: every row sent at once) */
+static volatile bool lcd_note_due = true;
+void a8_display_set_lcd_in_game(bool on) {
+    if (on && !lcd_in_game) lcd_redraw = true;
+    if (!on) lcd_note_due = true;
+    lcd_in_game = on;
+}
+
+/* Core 1, in a game with the LCD off: "Playing on HDMI" and the setting.
+ * Black in strips, HDMI's sound fed between them (the whole panel at
+ * 60 MHz is ~20 ms, over its ~18 ms queue). */
+static void lcd_hdmi_note(void) {
+    static const char *const GS[A8_GAMESCRS] = { "Auto", "HDMI only", "Both" };
+    const int gs = a8_settings.game_screen >= 0 && a8_settings.game_screen < A8_GAMESCRS ? a8_settings.game_screen : 0;
+    char line[40];
+    snprintf(line, sizeof(line), "Settings > Game screen: %s", GS[gs]);
+    tft.startWrite();
+    for (int y = 0; y < tft.height(); y += 40) {
+        tft.fillRect(0, y, tft.width(), 40, TFT_BLACK);
+#ifdef A8_HDMI_AUDIO
+        if (hdmi_audio_on) hdmi_audio_feed();
+#endif
+    }
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+    tft.setTextFont(2);
+    tft.setTextSize(2);
+    tft.drawString("Playing on HDMI", tft.width() / 2, tft.height() / 2 - 16);
+    tft.setTextSize(1);
+    tft.drawString(line, tft.width() / 2, tft.height() / 2 + 18);
+    tft.setTextDatum(TL_DATUM);
+    tft.endWrite();
+}
 
 /* Core 1, every loop: the menus' canvas every 20 ms (a game: from the
  * frame code). */
@@ -1243,6 +1277,7 @@ static void lcd_menu_poll(void) {
     if (now - lcd_menu_at < 20) return;
     lcd_menu_at = now;
     lcd_push(false);
+    lcd_note_due = true;                           /* (the game's note drawn again after a menu) */
 }
 
 /* Core 0 (a8_display_scratch): a menu push in progress finished - it reads
@@ -1719,7 +1754,10 @@ void a8_display_core1_loop(void) {
 #ifdef A8_LCD_MIRROR
             /* (after the compose: the overlay rows are in frame8; a frame
              * that comes meanwhile is the next one sent) */
-            if (lcd_ready && XL_TEST_LCD_ON() && lcd_in_game) lcd_push(true);
+            if (lcd_ready && XL_TEST_LCD_ON()) {
+                if (lcd_in_game) lcd_push(true);
+                else if (lcd_note_due) { lcd_note_due = false; lcd_hdmi_note(); }
+            }
 #endif
         }
     }
