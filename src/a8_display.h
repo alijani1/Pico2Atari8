@@ -15,7 +15,11 @@ void a8_display_stop(void);        /* ... and take it back */
 void a8_display_core1_loop(void);  /* core 1: send a frame when one is ready */
 void a8_display_refresh(void);     /* paused: show the last frame again (with overlays) */
 void a8_display_set_lcd_in_game(bool on);   /* the LCD mirror in a game (A8_LCD_MIRROR: Settings > Game screen) */
-void a8_display_set_fps(bool on);  /* "E60 S58" overlay (Settings > FPS display) */
+void a8_display_set_fps(bool on);
+/* Scale STRETCH spreads the picture's rows top .. top + lines - 1 over all
+ * 240 (an 8-bit game: 24 and 192, the playfield; a 2600 game: the lines it
+ * draws, vcs_host.cpp). HDMI builds (the LCD mirror too); else none. */
+void a8_display_set_stretch(int top, int lines);  /* "E60 S58" overlay (Settings > FPS display) */
 void a8_display_toast(const char *text);   /* message top-left for 2 s (digits, D E F I N O R S V) */
 void a8_display_stats(uint32_t *shown, uint32_t *skipped);
 /* Average push time (us) and rows sent per push, since the last call. */

@@ -690,6 +690,9 @@ do_vblank (BYTE b)
   if (b & 0x02)
     {
       /* Start vertical blank */
+      /* Pico2Atari8: the lines drawn this frame (for Scale STRETCH) */
+      { extern int vcs_frame_lines; if (vbeam_state == DRAWSTATE) vcs_frame_lines = ebeamy;
+        else if (vbeam_state == OVERSTATE) vcs_frame_lines = 240; }
       vbeam_state = VBLANKSTATE;
 #ifdef snd
 //	  Tia_process(sounddata, SoundBufSize);

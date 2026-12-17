@@ -596,6 +596,7 @@ void a8_display_core1_loop(void) {
         frame_ready = false;
     }
 }
+void a8_display_set_stretch(int top, int lines) { (void)top; (void)lines; }   /* (24 / 192 only) */
 #endif  /* !A8_HDMI */
 
 void a8_display_stats(uint32_t *shown, uint32_t *skipped) {
@@ -1317,7 +1318,7 @@ void a8_display_init(void) {
     if (!hdmi_audio_wanted) dma_channel_claim(HDMI_AUDIO_DMA);   /* kept for HDMI sound (see there) */
 #endif
     canvas.fillSprite(TFT_BLACK);
-    for (int y = 0; y < SCR_H; y++) hdmi_src_row[y] = (uint8_t)(24 + y * 192 / SCR_H);
+    a8_display_set_stretch(24, 192);
     hdmi_pal_332();
 #ifdef A8_LCD_MIRROR
     lcd_start();                         /* (before HDMI: core 1 isn't pushing yet) */
@@ -1339,6 +1340,14 @@ void a8_display_init(void) {
 #ifdef A8_LCD_MIRROR
     lcd_second_init();
 #endif
+}
+
+/* (core 1 reads the rows as it draws: a change shows from the next lines) */
+void a8_display_set_stretch(int top, int lines) {
+    if (top < 0) top = 0;
+    if (lines < 1) lines = 1;
+    if (top + lines > SCR_H) lines = SCR_H - top;
+    for (int y = 0; y < SCR_H; y++) hdmi_src_row[y] = (uint8_t)(top + y * lines / SCR_H);
 }
 
 void a8_display_start(void) {

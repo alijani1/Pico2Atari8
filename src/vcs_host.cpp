@@ -25,6 +25,9 @@
 #include "vcs_host.h"
 #include "vcs2600.h"
 #include "a8_display.h"
+#ifdef PICO_XL
+#include "xl_board.h"                        /* xl_dbg */
+#endif
 #include "a8_platform.h"
 #include "a8_zip.h"
 #include "pico_audio.h"
@@ -164,6 +167,34 @@ static void push_frame_sound(void) {
     }
 }
 
+/* Scale STRETCH: the lines the game draws (from the end of its VBLANK to
+ * the next; Vmachine.c do_vblank) fitted to the screen - not the 8-bit's
+ * fixed 192 from row 24: a 2600 game draws as many as it likes (often
+ * 200+), and the bottom ones were cut off (bench, 2026-12-16). The most in
+ * half a second: a longer picture at once, a shorter one only once it's
+ * lasted 2 s (no bouncing on a frame that ends early). */
+extern "C" { int vcs_frame_lines = 0; }
+static int stretch_lines = 0, stretch_win = 0, stretch_frames = 0, stretch_lower = 0;
+static void stretch_track(void) {
+    const int top = tv_hertz == 50 ? 6 : 24;
+    int n = vcs_frame_lines;
+    if (n > Screen_HEIGHT - top) n = Screen_HEIGHT - top;
+    if (n > stretch_win) stretch_win = n;
+    if (++stretch_frames < 30) return;
+    n = stretch_win;
+    stretch_win = 0;
+    stretch_frames = 0;
+    if (n < 160) return;                       /* (not a picture yet: a reset, a blank screen) */
+    if (n < stretch_lines && ++stretch_lower < 4) return;
+    stretch_lower = 0;
+    if (n == stretch_lines) return;
+    stretch_lines = n;
+    a8_display_set_stretch(top, n);
+#ifdef PICO_XL
+    xl_dbg("[2600] Stretch: %d lines from row %d\r\n", n, top);
+#endif
+}
+
 static volatile uint32_t frames_2600 = 0;
 uint32_t vcs_frames(void) { return frames_2600; }
 
@@ -171,6 +202,7 @@ uint32_t vcs_frames(void) { return frames_2600; }
 extern "C" void emu_DrawScreenPal16(unsigned char *VBuf, int width, int height, int stride) {
     (void)VBuf; (void)width; (void)height; (void)stride;
     push_frame_sound();
+    stretch_track();
     a8_display_frame();
     frames_2600++;
 }
@@ -270,6 +302,8 @@ void vcs_game_start(const char *path) {
     /* (vcs_Start sets the TV type again - a PAL game: its 228 lines from row
      * 6, not the 192 from row 24 vcs_Init's tv_on placed) */
     VBuf = emu_VideoBuffer(&vcs_stride, &vcs_rows);
+    stretch_lines = tv_hertz == 50 ? 228 : 192;  /* (until it's seen what the game draws) */
+    a8_display_set_stretch(tv_hertz == 50 ? 6 : 24, stretch_lines);
     Serial.printf("[2600] %s: %d Hz, controllers %d / %d, core RAM %lu bytes (of the 8-bit's %u)\n",
                   path, tv_hertz, vcs_leftController(), vcs_rightController(),
                   (unsigned long)heap_used, (unsigned)sizeof(MEMORY_mem));
