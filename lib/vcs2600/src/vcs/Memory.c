@@ -534,11 +534,9 @@ decWrite (ADDRESS a, BYTE b)
 	         (The comment below: the guard was tried and reverted for
 	         Breakout - TODO: check Breakout's paddle with this one.) */
 	      extern CLOCK pad_clk;
-	      extern unsigned vcs_pad_rewrites;
 	      static CLOCK pad_released_at;
 	      const int pad_release = (tiaWrite[VBLANK] & 0x80) || (CLOCK)(pad_clk - pad_released_at) > 2 * 19912;
-	      if (!pad_release) vcs_pad_rewrites++;
-	      else pad_released_at = pad_clk;
+	      if (pad_release) pad_released_at = pad_clk;
 	      if (pad_release && (base_opts.lcon == PADDLE || base_opts.rcon == PADDLE)) {
 	        int pvals[4];
 	        emu_ReadAllPaddles(pvals);

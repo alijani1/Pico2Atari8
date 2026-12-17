@@ -25,13 +25,11 @@ int16_t paddles_pot(int port, int paddle);
 /* Controller test: a paddle's last count (0.8 us each; 12000 = timed out)
  * and the range seen. */
 void    paddles_diag(int port, int paddle, uint32_t *count, uint32_t *lo, uint32_t *hi);
-void    paddles_report(void);            /* the counts' spread since the last call: a log line */
 
 #elif !defined(PICO_5200)
 /* No paddle ports (the Fruit Jam test build): none ever plugged in. */
 static inline void    paddles_init(void) {}
 static inline void    paddles_poll(void) {}
-static inline void    paddles_report(void) {}
 static inline bool    paddles_present(int port) { (void)port; return false; }
 static inline int16_t paddles_pot(int port, int paddle) { (void)port; (void)paddle; return -1; }
 static inline void    paddles_diag(int port, int paddle, uint32_t *count, uint32_t *lo, uint32_t *hi) {

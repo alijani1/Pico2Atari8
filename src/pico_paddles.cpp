@@ -31,9 +31,6 @@
 #include "hardware/clocks.h"
 #include "a8_display.h"
 #include "a8_settings.h"
-#ifdef PICO_XL
-#include "xl_board.h"                    /* xl_dbg: the debug UART */
-#endif
 
 #if defined(PICO_DUO) || defined(PICO_XL)   /* (the XL PCB: adapter data/duoxlpcb.json) */
 static const uint8_t RC_PINS[4] = { 40, 41, 42, 43 };   /* p1 A, p1 B, p2 A, p2 B */
@@ -58,8 +55,7 @@ static uint rc_sm[4], rc_offset;
 static bool rc_running = false;
 static uint32_t rc_started_us;
 
-struct Paddle { uint32_t lo, hi, last, prev; int16_t pot;
-                uint32_t wmin, wmax, wstep; int16_t pmin, pmax; };   /* (paddles_report's window) */
+struct Paddle { uint32_t lo, hi, last, prev; int16_t pot; };
 struct Port { Paddle pd[2]; int seen, missed; bool present; };
 static Port ports[2];
 
@@ -181,14 +177,6 @@ static void rc_collect(void) {
             if (p.last < p.lo) p.lo = p.last;
             if (p.prev >= RC_MAX) p.prev = p.last;
             update_pot(p);
-            /* (the report's window: the counts' spread, the biggest step
-             * from one reading to the next, the pots' spread) */
-            if (!p.wmin || p.last < p.wmin) p.wmin = p.last;
-            if (p.last > p.wmax) p.wmax = p.last;
-            const uint32_t st = p.last > p.prev ? p.last - p.prev : p.prev - p.last;
-            if (st > p.wstep) p.wstep = st;
-            if (!p.pmin || p.pot < p.pmin) p.pmin = p.pot;
-            if (p.pot > p.pmax) p.pmax = p.pot;
         }
     }
 }
@@ -214,32 +202,6 @@ int16_t paddles_pot(int port, int paddle) {
     if (!paddles_present(port)) return -1;
     const Paddle &p = ports[port].pd[paddle & 1];
     return p.pot > 0 ? p.pot : -1;
-}
-
-/* A line on the paddles plugged in since the last one (a game's 5 s line):
- * per paddle its counts' lowest / highest, the biggest step between two
- * readings (~10 ms apart) and the pots' lowest / highest - a paddle held
- * still shows the noise (the sound's? its +5 V is the speaker amp's). */
-void paddles_report(void) {
-    char line[200];
-    int n = 0;
-    for (int port = 0; port < 2; port++) {
-        if (!ports[port].present) continue;
-        for (int a = 0; a < 2; a++) {
-            Paddle &p = ports[port].pd[a];
-            n += snprintf(line + n, sizeof(line) - n, "%s%d%c count %lu-%lu (step %lu) pot %d-%d",
-                          n ? "; " : "", port + 1, a ? 'B' : 'A', (unsigned long)p.wmin, (unsigned long)p.wmax,
-                          (unsigned long)p.wstep, p.pmin, p.pmax);
-            if (n >= (int)sizeof(line)) n = sizeof(line) - 1;
-            p.wmin = p.wmax = p.wstep = 0;
-            p.pmin = p.pmax = 0;
-        }
-    }
-    if (!n) return;
-    Serial.printf("[paddles] %s\n", line);
-#ifdef PICO_XL
-    xl_dbg("[paddles] %s\r\n", line);
-#endif
 }
 
 void paddles_diag(int port, int paddle, uint32_t *count, uint32_t *lo, uint32_t *hi) {
