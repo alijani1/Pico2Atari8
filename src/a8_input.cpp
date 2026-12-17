@@ -1303,6 +1303,9 @@ static uint8_t menu_sound(uint8_t b) {
     if (mv & ~prev) pico_audio_menu_beep();
     prev = mv;
     pico_audio_menu_poll();
+#ifdef PICO_XL
+    a8_settings_game_screen_poll();      /* (Sound output Auto: the speaker off with a TV on HDMI) */
+#endif
     return b;
 }
 

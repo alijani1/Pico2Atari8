@@ -118,6 +118,18 @@ static bool g_hdmi_wanted = A8_SOUND_HDMI;
 static volatile bool g_dual = false;                   /* codec + HDMI (Auto, above) */
 static uint32_t g_hdup = 0;                            /* the HDMI copy's doubled samples (the report) */
 static uint32_t g_hdrop = 0;                           /* ... and left out, its ring full (the report) */
+/* Auto with a TV on HDMI (the Duo XL: its EDID answers on DDC - a8_settings
+ * pico_audio_set_tv, once a second): the speaker muted, the sound on the TV
+ * - before, the speaker played on beside it (bench 2026-12-16); as
+ * Pico2Arcade's Auto. Headphones plugged in play on (they were wanted). Its
+ * I2S runs on: it paces the emulator. */
+static volatile bool g_tv = false;
+static bool codec_on(void) {
+    return g_amp_on && !(g_dual && g_tv && g_codec.output() == PicoTlv320::OUTPUT_SPEAKER);
+}
+static void codec_mute_apply(void) {
+    if (g_started && !g_hdmi && g_codec.ready()) g_codec.setMute(!codec_on());
+}
 static void dual_update(void) {
     const bool want = A8_SOUND_AUTO_BOTH && g_started && !g_hdmi && g_output_mode == 0
                       && a8_display_hdmi_audio();
@@ -125,10 +137,20 @@ static void dual_update(void) {
     if (want) g_hhead = g_htail = 0;
     g_dual = want;
     Serial.printf("[audio] sound: %s%c", want ? "codec + HDMI (auto)" : "codec", 10);
+    codec_mute_apply();
 }
 #define DUAL_UPDATE() dual_update()
+extern "C" void pico_audio_set_tv(int tv) {
+    if ((tv != 0) == g_tv) return;
+    g_tv = tv != 0;
+    codec_mute_apply();
+    Serial.printf("[audio] %s%c", g_tv ? "a TV on HDMI: the speaker off (Auto)"
+                                       : "no TV on HDMI: the speaker on (Auto)", 10);
+}
 #else
 #define DUAL_UPDATE() ((void)0)
+static bool codec_on(void) { return g_amp_on; }
+extern "C" void pico_audio_set_tv(int tv) { (void)tv; }
 #endif
 
 static void i2s_start(int rate) {
@@ -183,7 +205,7 @@ extern "C" void pico_audio_init(int sample_rate) {
     g_codec.enableHeadsetDetect(true);
     PicoTlv320::Output o = wanted_output();
     g_codec.setOutput(o);
-    g_codec.setMute(!g_amp_on);
+    g_codec.setMute(!codec_on());
     Serial.printf("[audio] output: %s (%s)\n", output_name(o), g_output_mode ? "fixed" : "auto");
 #ifdef A8_HDMI_AUDIO
     if (g_hdmi_wanted && a8_display_hdmi_audio()) {   /* HDMI has the sound from the start */
@@ -217,7 +239,7 @@ extern "C" void pico_audio_resume(void) {
     if (g_hdmi) return;
 #endif
     i2s_start(g_sample_rate);
-    if (g_codec.ready() && g_amp_on) {
+    if (g_codec.ready() && codec_on()) {
         delay(10);                       /* PLL lock (typically 10 ms) */
         g_codec.setMute(false);
     }
@@ -312,7 +334,7 @@ extern "C" void pico_audio_set_hdmi(int on_) {
     } else {
         g_hdmi = false;                  /* nothing more into the ring: HDMI sends silence */
         i2s_start(g_sample_rate);
-        if (g_codec.ready() && g_amp_on) { delay(10); g_codec.setMute(false); }
+        if (g_codec.ready() && codec_on()) { delay(10); g_codec.setMute(false); }
     }
     g_min_queued = 1 << 30;
     g_stretched = 0;
@@ -405,7 +427,7 @@ extern "C" void pico_audio_amp_on(void) {
     g_underruns = 0;
     g_stretched = 0;
     g_min_queued = 1 << 30;
-    if (g_codec.ready()) g_codec.setMute(false);
+    if (g_codec.ready()) g_codec.setMute(!codec_on());
 }
 extern "C" void pico_audio_amp_off(void) {
     g_amp_on = false;
@@ -429,6 +451,9 @@ extern "C" void pico_audio_poll(void) {
     if (o != g_codec.output()) {
         g_codec.setOutput(o);
         Serial.printf("[audio] output -> %s\n", output_name(o));
+#ifdef A8_HDMI_AUDIO
+        codec_mute_apply();              /* (headphones out with a TV on HDMI: the speaker stays off) */
+#endif
     }
 }
 
@@ -520,7 +545,7 @@ extern "C" void pico_audio_report(void) {
              "volume %d %%, %s%s%s\n",
              g_sample_rate, minq > RING_SAMPLES ? -1 : minq, RING_SAMPLES,
              (unsigned long)str, (unsigned long)under, g_volume_pct,
-             output_name(g_codec.output()), both, g_amp_on ? "" : " (muted)");
+             output_name(g_codec.output()), both, codec_on() ? "" : g_amp_on ? " (muted: a TV on HDMI)" : " (muted)");
     Serial.write(line, strlen(line));
 #ifdef PICO_XL
     xl_dbg("%s\r", line);          /* (the debug UART too: an HDMI drop-out read beside the HDMI lines) */

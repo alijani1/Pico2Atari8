@@ -378,26 +378,35 @@ bool a8_settings_lcd_in_game(void) {
 #endif
 }
 
-/* Game screen Auto in a game: the cable followed - a TV's DDC asked about
- * once a second, the LCD switched after two answers alike (a TV waking or a
- * cable half in). Quiet but for a change. From core 0 (the I2C bus's). */
+/* The HDMI cable followed - a TV's DDC asked about once a second, a change
+ * taken after two answers alike (a TV waking or a cable half in); the first
+ * answer at once. Game screen Auto in a game: the LCD off with a TV; Sound
+ * output Auto, menus and games: the speaker off with a TV
+ * (pico_audio_set_tv, as Pico2Arcade). Quiet but for a change. From core 0
+ * (the I2C bus's): a game's loop and the menus' (a8_input menu_sound). */
 void a8_settings_game_screen_poll(void) {
 #ifdef PICO_XL
-    if (a8_settings.game_screen != A8_GAMESCR_AUTO) return;
     static uint32_t last = 0;
     static int seen = -1, same = 0, shown = -1;
     const uint32_t now = millis();
-    if (now - last < 1000) return;
+    if (shown >= 0 && now - last < 1000) return;
     last = now;
     const int tv = xl_tv_present() ? 1 : 0;
     same = tv == seen ? same + 1 : 1;
     seen = tv;
-    if (shown < 0) shown = tv;           /* the game's start asked already */
+    if (shown < 0) {                     /* the first answer: the sound at once (the LCD: the game's start asks) */
+        shown = tv;
+        pico_audio_set_tv(tv);
+        return;
+    }
     if (same >= 2 && tv != shown) {
         shown = tv;
-        a8_display_set_lcd_in_game(!tv);
-        Serial.printf("[settings] Game screen Auto: %s%c", tv ? "a TV on HDMI now - the LCD off"
-                                                              : "the TV gone from HDMI - the LCD on", 10);
+        pico_audio_set_tv(tv);
+        if (a8_settings.game_screen == A8_GAMESCR_AUTO) {
+            a8_display_set_lcd_in_game(!tv);
+            Serial.printf("[settings] Game screen Auto: %s%c", tv ? "a TV on HDMI now - the LCD off"
+                                                                  : "the TV gone from HDMI - the LCD on", 10);
+        }
     }
 #endif
 }
