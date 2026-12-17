@@ -27,7 +27,15 @@ struct A8Settings {
     int  scale;                   /* A8_SCALE_*: how the picture is shrunk (160x80 panel) */
     int  screen_mode;             /* the Fruit Jam's HDMI mode (a8_display_hdmi_mode_name) */
     int  sound_out;               /* the Fruit Jam's sound: pico_audio_set_sound_output */
+    int  game_screen;             /* the Duo XL's Game screen: A8_GAMESCR_* */
 };
+
+/* Settings > Game screen (the Duo XL): where a game goes. Auto: HDMI only
+ * when a TV answers on the HDMI port (DDC), else both; HDMI only: the LCD
+ * not sent the game (its SPI traffic made the TV drop out); Both: both. */
+enum { A8_GAMESCR_AUTO, A8_GAMESCR_HDMI, A8_GAMESCR_BOTH, A8_GAMESCRS };
+/* At a game's start: the LCD beside HDMI in it (Game screen; Auto asks the TV). */
+bool a8_settings_lcd_in_game(void);
 
 extern A8Settings a8_settings;
 

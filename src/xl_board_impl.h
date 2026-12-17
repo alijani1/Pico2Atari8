@@ -92,6 +92,16 @@ static const uint8_t XL_EXP_ADDR = 0x20;
 static const uint8_t REG_INPUT0 = 0x00, REG_OUTPUT0 = 0x02, REG_CONFIG0 = 0x06;
 static const uint32_t XL_I2C_TIMEOUT_US = 2000;
 
+/* A TV on HDMI: its EDID answers at 0x50 on DDC, which is on this bus (as
+ * Pico2Arcade's pico_input_xl_tv_present). Twice: a TV waking its DDC. */
+extern "C" bool xl_tv_present(void) {
+    if (!(i2c_get_hw(XL_I2C)->enable & 1u)) return false;
+    uint8_t b;
+    for (int i = 0; i < 2; i++)
+        if (i2c_read_timeout_us(XL_I2C, 0x50, &b, 1, false, XL_I2C_TIMEOUT_US) == 1) return true;
+    return false;
+}
+
 static bool     xl_present = false;
 static uint16_t xl_inputs = 0xFFFF;          /* released until read */
 static uint16_t xl_outputs = 0xFFFF;         /* the output latch */

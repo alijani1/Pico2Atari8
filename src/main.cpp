@@ -352,6 +352,11 @@ void setup() {
     Serial.println("[a8] starting audio");
     pico_audio_init(A8_SAMPLE_RATE);
     Serial.println("[a8] audio running");
+#ifdef PICO_XL
+    /* Settings > Game screen: the LCD beside HDMI in this game or not (its
+     * SPI traffic made the TV drop out: a8_display.cpp lcd_in_game) */
+    a8_display_set_lcd_in_game(a8_settings_lcd_in_game());
+#endif
 
     for (uint32_t i = 0; i < EMU_STACK_WORDS; i++) emu_stack[i] = STACK_FILL;
     Serial.printf("[a8] heap free %d bytes before start\n", rp2040.getFreeHeap());

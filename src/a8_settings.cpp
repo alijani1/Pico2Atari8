@@ -15,6 +15,8 @@
  *   Controller test  every control live (a8_ctltest.cpp)
  *   Sound output     Auto / Headphones / Speaker / Both / HDMI (the Fruit
  *                                                 Jam; HDMI: A8_HDMI_AUDIO)
+ *   Game screen      Auto / HDMI only / Both (the Duo XL: the LCD in a game
+ *                                                 or not - Auto: not with a TV)
  *   Screen mode      the HDMI modes (the Fruit Jam): left / right picks one
  *                                                (orange: not in use yet),
  *                                                 FIRE tries it, FIRE again
@@ -50,6 +52,22 @@ struct Stored {
     uint8_t keyboard, fps, machine_800, pal, paddles, spare[3];
     uint32_t check;
 };
+
+/* More settings, a record of their own after Stored (its spare bytes are
+ * taken; the games' records start at GAMES_AT): an older build ignores it,
+ * and none saved = the defaults. */
+static const uint32_t MORE_MAGIC = 0x314D3841u;   /* "A8M1" */
+static const int MORE_AT = 32;
+struct StoredMore {
+    uint32_t magic;
+    uint8_t game_screen, spare[7];
+    uint32_t check;
+};
+static uint32_t more_check(const StoredMore &m) {
+    uint32_t h = m.magic ^ 0x5A5A5A5Au;
+    for (int i = 0; i < 8; i++) h = (h ^ (&m.game_screen)[i]) * 16777619u;
+    return h;
+}
 
 A8Settings a8_settings = { A8_KBD_ONE_KEY, false, false, false, A8_PADDLES_MEDIUM, A8_SCREEN_SCALE_DEFAULT,
                            0, 0 };
@@ -225,6 +243,12 @@ static void fruitjam_apply(bool saved) {
 
 void a8_settings_load(void) {
     load_games();
+    {
+        StoredMore m;
+        memcpy(&m, a8_flash_read(A8_SETTINGS_PHYS) + MORE_AT, sizeof(m));
+        if (m.magic == MORE_MAGIC && m.check == more_check(m) && m.game_screen < A8_GAMESCRS)
+            a8_settings.game_screen = m.game_screen;
+    }
     Stored s;
     memcpy(&s, a8_flash_read(A8_SETTINGS_PHYS), sizeof(s));
     if (s.magic != MAGIC || s.check != checksum(s)) {
@@ -285,6 +309,12 @@ static void save(void) {
 #endif
     s.check = checksum(s);
     memcpy(sector, &s, sizeof(s));
+    StoredMore m;
+    memset(&m, 0, sizeof(m));
+    m.magic = MORE_MAGIC;
+    m.game_screen = (uint8_t)a8_settings.game_screen;
+    m.check = more_check(m);
+    memcpy(sector + MORE_AT, &m, sizeof(m));
     /* the saved records, but the current game's as it is now (at the end:
      * the newest; left out if back on its defaults; the oldest goes when
      * the list is full) */
@@ -329,6 +359,25 @@ static const int SOUND_OUTS = 5;
 #else
 static const int SOUND_OUTS = 4;
 #endif
+static const char *const GAMESCR_NAMES[A8_GAMESCRS] = { "Auto", "HDMI only", "Both" };
+
+bool a8_settings_lcd_in_game(void) {
+#ifdef PICO_XL
+    switch (a8_settings.game_screen) {
+    case A8_GAMESCR_HDMI: return false;
+    case A8_GAMESCR_BOTH: return true;
+    default: {
+        const bool tv = xl_tv_present();
+        Serial.printf("[settings] Game screen Auto: %s%c", tv ? "a TV on HDMI - the LCD off in the game"
+                                                              : "no TV answers on HDMI - the LCD too", 10);
+        return !tv;
+    }
+    }
+#else
+    return true;
+#endif
+}
+
 const char *a8_settings_sound_name(int o) {
     static const char *const N[5] = { "Auto", "Headphones", "Speaker", "Both", "HDMI" };
     return o >= 0 && o < SOUND_OUTS ? N[o] : "?";
@@ -511,11 +560,11 @@ void a8_settings_save_game(void) {
 
 /* The rows, in the order shown; which there are depends on the device. */
 enum { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_MACHINE, ROW_TV, ROW_PADDLES, ROW_SCALE, ROW_TEST, ROW_BACK,
-       ROW_SOUND, ROW_SCREEN };
+       ROW_SOUND, ROW_SCREEN, ROW_GAMESCR };
 #if defined(PICO_XL)
 /* (the Fruit Jam's, and Paddle sensitivity: the XL has paddle ports) */
-static const int ROW_LIST[] = { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_SOUND, ROW_SCREEN, ROW_SCALE,
-                                ROW_MACHINE, ROW_TV, ROW_PADDLES, ROW_TEST, ROW_BACK };
+static const int ROW_LIST[] = { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_SOUND, ROW_GAMESCR, ROW_SCREEN,
+                                ROW_SCALE, ROW_MACHINE, ROW_TV, ROW_PADDLES, ROW_TEST, ROW_BACK };
 #elif defined(PICO_FRUITJAM) && defined(A8_HDMI)
 static const int ROW_LIST[] = { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_SOUND, ROW_SCREEN, ROW_SCALE,
                                 ROW_MACHINE, ROW_TV, ROW_TEST, ROW_BACK };
@@ -537,14 +586,14 @@ static const int ROWS = sizeof(ROW_LIST) / sizeof(ROW_LIST[0]);
 /* 160x80: the 6x8 font, 10 px rows, 7 at a time (the list scrolls), names
  * short enough to leave room for the value (26 characters a row). */
 static const char *const NAMES[] = { "Keyboard", "FPS display", "Volume", "Machine", "TV system",
-                                     "Paddles", "Scale", "Controller test", "Back", "Sound", "Screen" };
+                                     "Paddles", "Scale", "Controller test", "Back", "Sound", "Screen", "Game scr." };
 static const int ROW_H = 10, LIST_Y = 10, SHOWN = 7, PANEL_W = 160, FONT = 1, TEXT_X = 2;
 #else
 static const char *const NAMES[] = { "Keyboard", "FPS display", "Volume", "Default machine", "TV system",
                                      "Paddle sensitivity", "Scale", "Controller test", "Back",
-                                     "Sound output", "Screen mode" };
+                                     "Sound output", "Screen mode", "Game screen" };
 #if defined(PICO_XL)
-static const int ROW_H = 17, LIST_Y = 32, SHOWN = ROWS, PANEL_W = 320, FONT = 2, TEXT_X = 16;   /* (11 rows, to 219) */
+static const int ROW_H = 16, LIST_Y = 32, SHOWN = ROWS, PANEL_W = 320, FONT = 2, TEXT_X = 16;   /* (12 rows, to 224; was 17: 11 rows) */
 #elif defined(PICO_FRUITJAM) && defined(A8_HDMI)
 static const int ROW_H = 18, LIST_Y = 32, SHOWN = ROWS, PANEL_W = 320, FONT = 2, TEXT_X = 16;   /* (10 rows) */
 #else
@@ -575,6 +624,7 @@ static void value_text(int row, char *buf, size_t cap) {
     case ROW_PADDLES:  snprintf(buf, cap, "%s", PADDLES_NAMES[a8_settings.paddles]); break;
     case ROW_SCALE:    snprintf(buf, cap, "%s", SCALE_NAMES[a8_settings.scale]); break;
     case ROW_SOUND:    snprintf(buf, cap, "%s", a8_settings_sound_name(a8_settings.sound_out)); break;
+    case ROW_GAMESCR:  snprintf(buf, cap, "%s", GAMESCR_NAMES[a8_settings.game_screen]); break;
 #ifdef A8_HDMI
     case ROW_SCREEN:   snprintf(buf, cap, "%s", a8_display_hdmi_mode_name(pend_mode)); break;
 #endif
@@ -617,7 +667,7 @@ static void draw_footer(int sel) {
     tft.fillRect(0, list_end, PANEL_W, 240 - list_end, COL_BG);
     tft.setTextFont(FONT);
     tft.setTextColor(COL_HINT, COL_BG);
-    tft.setCursor(8, 222);
+    tft.setCursor(8, LIST_Y + ROWS * ROW_H > 222 ? LIST_Y + ROWS * ROW_H : 222);   /* (the XL's 12 rows end at 224) */
     if (ROW_LIST[sel] != ROW_SCREEN) tft.print("LEFT / RIGHT: change    MENU: back");
     else if (pend_mode == a8_display_hdmi_mode()) tft.print("LEFT / RIGHT: pick a mode    MENU: back");
     else {
@@ -722,7 +772,7 @@ static void draw_screen(int sel) {
     draw_footer(sel);
 #else
     tft.setTextColor(COL_HINT, COL_BG);
-    tft.setCursor(8, 222);
+    tft.setCursor(8, LIST_Y + ROWS * ROW_H > 222 ? LIST_Y + ROWS * ROW_H : 222);   /* (the XL's 12 rows end at 224) */
     tft.print("LEFT / RIGHT: change    MENU: back");
 #endif
 #endif
@@ -736,6 +786,7 @@ static bool change(int row, int dir) {
     case ROW_MACHINE:  a8_settings.machine_800 = !a8_settings.machine_800; return true;
     case ROW_TV:       a8_settings.pal = !a8_settings.pal; return true;
     case ROW_SCALE:    a8_settings.scale = (a8_settings.scale + dir + A8_SCREEN_SCALES) % A8_SCREEN_SCALES; return true;
+    case ROW_GAMESCR:  a8_settings.game_screen = (a8_settings.game_screen + dir + A8_GAMESCRS) % A8_GAMESCRS; return true;
     case ROW_SOUND: {
         int before = a8_settings.sound_out;
         a8_settings_sound_step(dir);

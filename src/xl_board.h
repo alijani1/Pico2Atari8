@@ -70,6 +70,8 @@ int  xl_exp_read(uint8_t bit);
 void xl_exp_write(uint8_t bit, bool high);
 /* A line on the debug UART (XL_DEBUG_UART; nothing otherwise). */
 void xl_dbg(const char *fmt, ...);
+/* A TV on the HDMI port: its EDID answers at 0x50 on DDC (the expander's I2C). */
+bool xl_tv_present(void);
 
 #ifdef __cplusplus
 }

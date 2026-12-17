@@ -1227,6 +1227,13 @@ static void __not_in_flash_func(lcd_push)(bool game) {
     lcd_busy = false;
 }
 
+/* Settings > Game screen (the Duo XL): the LCD beside HDMI in a game, or
+ * not - its SPI1 traffic made the TV drop out (2600 games, which change most
+ * rows each frame: bench 2026-12-16, gone with no LCD pushes; Pico2Arcade
+ * saw the same). Off: the panel keeps what it showed before the game. */
+static volatile bool lcd_in_game = true;
+void a8_display_set_lcd_in_game(bool on) { lcd_in_game = on; }
+
 /* Core 1, every loop: the menus' canvas every 20 ms (a game: from the
  * frame code). */
 static void lcd_menu_poll(void) {
@@ -1635,7 +1642,7 @@ static void xl_test_tick(void) {
 #elif defined(XL_LCD_OFF_IN_GAME)
 /* A test build: no LCD pushes in a game (no SPI1 traffic beside HDMI; the
  * panel keeps the game list's last picture) - are HDMI drop-outs the LCD's?
- * TODO: a saved setting (LCD with HDMI: on / off) if they are. */
+ * They were (bench 2026-12-16): Settings > Game screen now (lcd_in_game). */
 #define XL_TEST_TICK() ((void)0)
 #define XL_TEST_LCD_ON() false
 #else
@@ -1712,7 +1719,7 @@ void a8_display_core1_loop(void) {
 #ifdef A8_LCD_MIRROR
             /* (after the compose: the overlay rows are in frame8; a frame
              * that comes meanwhile is the next one sent) */
-            if (lcd_ready && XL_TEST_LCD_ON()) lcd_push(true);
+            if (lcd_ready && XL_TEST_LCD_ON() && lcd_in_game) lcd_push(true);
 #endif
         }
     }
