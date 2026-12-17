@@ -228,17 +228,32 @@ static const char *zip_kind(const char *path) {
 /* The scan's progress on the screen (a card with many files takes a while):
  * twice a second. */
 static unsigned long list_shown_at = 0;
+static const uint16_t COL_TITLE_PROGRESS = 0xFD20;   /* (the list's title orange) */
 static void list_progress(void) {
     if (millis() - list_shown_at < 500) return;
     list_shown_at = millis();
     TFT_eSPI &tft = a8_tft();
     tft.fillScreen(TFT_BLACK);                     /* (the canvas whole again: shown) */
-    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    /* centred, larger (2026-12-16: small, at the left) */
+    char l1[40], l2[40];
+    snprintf(l1, sizeof(l1), "Reading %s...", romfs_where());
+    snprintf(l2, sizeof(l2), "%lu files, %d games", (unsigned long)list_files, game_count);
+#ifdef PICO_TINY_SCREEN
+    tft.setTextFont(1);
     tft.setTextSize(1);
-    tft.setCursor(12, 100);
-    tft.printf("Reading %s...", romfs_where());
-    tft.setCursor(12, 116);
-    tft.printf("%lu files, %d games", (unsigned long)list_files, game_count);
+    const int w = 160, y1 = 28, y2 = 44;
+#else
+    tft.setTextFont(2);
+    tft.setTextSize(2);
+    const int w = 320, y1 = 84, y2 = 124;
+#endif
+    tft.setTextColor(COL_TITLE_PROGRESS, TFT_BLACK);
+    tft.setCursor((w - tft.textWidth(l1)) / 2, y1);
+    tft.print(l1);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.setCursor((w - tft.textWidth(l2)) / 2, y2);
+    tft.print(l2);
+    tft.setTextSize(1);
 }
 
 static bool add_game(const char *path, const char *display, uint32_t size, void *) {
@@ -592,7 +607,12 @@ const char *a8_menu_pick(void) {
     uint32_t released_at = 0;
     uint8_t released_dir = 0;
     for (;;) {
-        uint8_t b = a8_input_menu();               /* (left / right: a page up / down) */
+        /* up / down; the side (shoulder) buttons a page up / down - not
+         * the stick's left / right */
+        a8_input_menu_paging(true);
+        uint8_t b = a8_input_menu() & ~(A8M_LEFT | A8M_RIGHT);
+        b |= a8_input_menu_page();
+        a8_input_menu_paging(false);
         uint8_t pressed = b & ~prev;
         uint32_t now = millis();
         uint8_t let_go = prev & ~b & (A8M_UP | A8M_DOWN | A8M_LEFT | A8M_RIGHT);
@@ -642,7 +662,7 @@ const char *a8_menu_pick(void) {
             int old_sel = sel, old_top = top;
             if (pressed & A8M_UP)    sel = sel > 0 ? sel - 1 : view_rows - 1;
             if (pressed & A8M_DOWN)  sel = sel < view_rows - 1 ? sel + 1 : 0;
-            /* left / right: a page up / down (no wrap) */
+            /* the side buttons (LEFT / RIGHT here): a page up / down (no wrap) */
             if (pressed & A8M_RIGHT) {
                 const int last_top = view_rows > ROWS ? view_rows - ROWS : 0;
                 top = top + ROWS < last_top ? top + ROWS : last_top;

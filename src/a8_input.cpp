@@ -1317,6 +1317,8 @@ static const int MENU_JOY_DEAD_X = 65;     /* % of the half-range (30 in a game)
 /* Every menu screen polls a8_input_menu: it feeds the menus' sound, and a
  * new press of a direction (a move) beeps (pico_audio.cpp: only while the
  * menus have the sound - not in a game's menus). */
+static bool menu_paging = false;      /* the game list: the side buttons page (a8_input_menu_page) */
+
 static uint8_t menu_sound(uint8_t b) {
     static uint8_t prev = 0;
     const uint8_t mv = b & (A8M_UP | A8M_DOWN | A8M_LEFT | A8M_RIGHT);
@@ -1402,8 +1404,8 @@ uint8_t a8_input_menu(void) {
     ports_poll();
     /* left / right change values in Settings: the Joy-Con needs a firm push */
     uint8_t d = port_dirs(0, MENU_EDGE, MENU_EDGE_POS) | joycon_read(nullptr, nullptr, MENU_JOY_DEAD_X) | five_way();
-    if ((d & A8_UP)   || hw_low(PIN_SIDE_UP))   b |= A8M_UP;
-    if ((d & A8_DOWN) || hw_low(PIN_SIDE_DOWN)) b |= A8M_DOWN;
+    if ((d & A8_UP)   || (!menu_paging && hw_low(PIN_SIDE_UP)))   b |= A8M_UP;
+    if ((d & A8_DOWN) || (!menu_paging && hw_low(PIN_SIDE_DOWN))) b |= A8M_DOWN;
     if (d & A8_LEFT)  b |= A8M_LEFT;
     if (d & A8_RIGHT) b |= A8M_RIGHT;
     if (port_fire(0) || hw_low(PIN_RED) || hw_low(PIN_CLICK) || hw_low(PIN_START) ||
@@ -1427,6 +1429,20 @@ uint8_t a8_input_menu(void) {
 }
 
 #endif
+
+void a8_input_menu_paging(bool on) { menu_paging = on; }
+
+uint8_t a8_input_menu_page(void) {
+    uint8_t b = 0;
+    if (hw_low(PIN_SIDE_UP))   b |= A8M_LEFT;
+    if (hw_low(PIN_SIDE_DOWN)) b |= A8M_RIGHT;
+#ifdef A8_USB_HOST
+    const uint32_t u = usb_pads_buttons(0) | usb_pads_buttons(1);   /* a pad's L / R */
+    if (u & A8U_L) b |= A8M_LEFT;
+    if (u & A8U_R) b |= A8M_RIGHT;
+#endif
+    return b;
+}
 
 bool a8_input_menu_yellow(void) {
     bool y = hw_low(PIN_YELLOW);

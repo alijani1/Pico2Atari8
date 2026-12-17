@@ -24,6 +24,11 @@ uint8_t a8_input_menu(void);
 /* Yellow (the device's, a USB pad's Y) is down: the game list's next tab.
  * Read after a8_input_menu (which polls the USB pads). */
 bool    a8_input_menu_yellow(void);
+/* The game list: the side (shoulder) buttons page instead of moving a row -
+ * on, a8_input_menu leaves them out and a8_input_menu_page gives them as
+ * A8M_LEFT (L) / A8M_RIGHT (R). */
+void    a8_input_menu_paging(bool on);
+uint8_t a8_input_menu_page(void);
 
 /* The on-screen keyboard's gear key was picked: open Game Settings (once). */
 bool    a8_input_take_game_settings(void);
