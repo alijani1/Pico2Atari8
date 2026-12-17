@@ -125,9 +125,11 @@ extern "C" void emu_SetPaletteEntry(unsigned char r, unsigned char g, unsigned c
 /* Where the picture goes: Screen_atari's middle 320 columns (each 2600
  * pixel twice), the 2600's lines centred in its 240 rows (NTSC 192 from
  * row 24 - where the 8-bit picture's 192 lines are, so the scaling modes
- * frame it the same; PAL 228 from row 6). */
+ * frame it the same; PAL 228 from row 6) - at first: then the lines the
+ * game draws, centred (vcs_top, stretch_track below). */
+static int vcs_top = -1;                      /* (-1: the TV type's) */
 extern "C" unsigned char *emu_VideoBuffer(int *stride, int *rows) {
-    const int top = tv_hertz == 50 ? 6 : 24;
+    const int top = vcs_top >= 0 ? vcs_top : tv_hertz == 50 ? 6 : 24;
     *stride = Screen_WIDTH;
     *rows = Screen_HEIGHT - top;
     return (unsigned char *)Screen_atari + top * Screen_WIDTH + (Screen_WIDTH - 320) / 2;
@@ -167,18 +169,19 @@ static void push_frame_sound(void) {
     }
 }
 
-/* Scale STRETCH: the lines the game draws (from the end of its VBLANK to
- * the next; Vmachine.c do_vblank) fitted to the screen - not the 8-bit's
- * fixed 192 from row 24: a 2600 game draws as many as it likes (often
- * 200+), and the bottom ones were cut off (bench, 2026-12-16). The most in
+/* The lines the game draws (from the end of its VBLANK to the next;
+ * Vmachine.c do_vblank): centred in the 240 rows (every Scale mode), and
+ * Scale STRETCH fits them to the screen - not the 8-bit's fixed 192 from
+ * row 24: a 2600 game draws as many as it likes (often 200+), and the
+ * bottom ones were cut off (bench, 2026-12-16: in STRETCH, and past row
+ * 240 - the 216th line - in the others, e.g. Star Raiders). The most in
  * half a second: a longer picture at once, a shorter one only once it's
  * lasted 2 s (no bouncing on a frame that ends early). */
 extern "C" { int vcs_frame_lines = 0; }
 static int stretch_lines = 0, stretch_win = 0, stretch_frames = 0, stretch_lower = 0;
 static void stretch_track(void) {
-    const int top = tv_hertz == 50 ? 6 : 24;
     int n = vcs_frame_lines;
-    if (n > Screen_HEIGHT - top) n = Screen_HEIGHT - top;
+    if (n > Screen_HEIGHT) n = Screen_HEIGHT;
     if (n > stretch_win) stretch_win = n;
     if (++stretch_frames < 30) return;
     n = stretch_win;
@@ -189,9 +192,15 @@ static void stretch_track(void) {
     stretch_lower = 0;
     if (n == stretch_lines) return;
     stretch_lines = n;
+    const int top = (Screen_HEIGHT - n) / 2;   /* centred */
+    if (top != vcs_top) {                      /* (between frames: VBLANK is on) */
+        vcs_top = top;
+        memset(Screen_atari, 0, Screen_WIDTH * Screen_HEIGHT);   /* (the old place's lines) */
+        VBuf = emu_VideoBuffer(&vcs_stride, &vcs_rows);
+    }
     a8_display_set_stretch(top, n);
 #ifdef PICO_XL
-    xl_dbg("[2600] Stretch: %d lines from row %d\r\n", n, top);
+    xl_dbg("[2600] %d lines, from row %d\r\n", n, top);
 #endif
 }
 
@@ -281,6 +290,7 @@ void vcs_game_start(const char *path) {
     Screen_atari = (ULONG *)a8_screen_scratch(&cap);     /* (atari800's PLATFORM_Initialise does this) */
     memset(Screen_atari, 0, Screen_WIDTH * Screen_HEIGHT);
     heap_used = 0;
+    vcs_top = -1;                              /* (the TV type's place, until it's seen the game) */
     sound_acc = 0;
     vcs_Init();
     vcs_ClearOverrides();
