@@ -435,6 +435,9 @@ static void loop_2600(void) {
 #endif
 
 void loop() {
+#ifdef PICO_XL
+    a8_settings_game_screen_poll();      /* Game screen Auto: the LCD as the HDMI cable comes and goes */
+#endif
 #ifdef A8_VCS
     if (start_as_2600) {
 #ifdef PICO_FRUITJAM

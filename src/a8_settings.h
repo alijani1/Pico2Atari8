@@ -36,6 +36,7 @@ struct A8Settings {
 enum { A8_GAMESCR_AUTO, A8_GAMESCR_HDMI, A8_GAMESCR_BOTH, A8_GAMESCRS };
 /* At a game's start: the LCD beside HDMI in it (Game screen; Auto asks the TV). */
 bool a8_settings_lcd_in_game(void);
+void a8_settings_game_screen_poll(void);   /* Auto in a game: follow the HDMI cable */
 
 extern A8Settings a8_settings;
 
