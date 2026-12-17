@@ -753,9 +753,6 @@ static uint32_t card_copy_file(const char *p, uint32_t phys, uint32_t cap) {
             ok = f.read(sec, n) == n;
             if (!ok) Serial.printf("[romfs] %s: read failed at %lu%c", p, (unsigned long)done, 10);
             if (ok && memcmp(a8_flash_read(phys + done), sec, 4096) != 0) {
-#ifdef PICO_XL
-                xl_dbg("[romfs] %lu ms  write 0x%06lx\r\n", (unsigned long)millis(), (unsigned long)(phys + done));
-#endif
                 a8_flash_write_sector(phys + done, sec);
                 written += 4096;
             }
