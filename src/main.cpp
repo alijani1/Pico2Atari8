@@ -620,9 +620,12 @@ void loop1() {
         static uint32_t hb_n = 0, gap5 = 0;
         if (gap > gap5) gap5 = gap;              /* (the longest of the 5 s) */
         if (++hb_n % 5 == 0 || a8_fault_pc) {    /* (every 5 s on the UART; a crash at once) */
-            xl_dbg("[hb] %s: frames %lu, pc %04x, fault %08lx, HDMI restarts %lu, gap max %lu us\r\n",
+            /* (stack: the emulator's deepest so far, of EMU_STACK_WORDS * 4 -
+             * the XL's 12 KB, main.cpp's TODO above) */
+            xl_dbg("[hb] %s: frames %lu, pc %04x, fault %08lx, stack %lu of %lu, HDMI restarts %lu, gap max %lu us\r\n",
                    (const char *)a8_stage, (unsigned long)g_frames, CPU_regPC,
-                   (unsigned long)a8_fault_pc, (unsigned long)restarts, (unsigned long)gap5);
+                   (unsigned long)a8_fault_pc, (unsigned long)emu_stack_used(), (unsigned long)(EMU_STACK_WORDS * 4),
+                   (unsigned long)restarts, (unsigned long)gap5);
             gap5 = 0;
         }
 #endif
