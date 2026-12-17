@@ -532,7 +532,8 @@ decWrite (ADDRESS a, BYTE b)
 	         (bench 2026-12-16; the 5200 core's Kaboom! still). A game that
 	         never dumps: restarted once two frames have gone by, as before.
 	         (The comment below: the guard was tried and reverted for
-	         Breakout - TODO: check Breakout's paddle with this one.) */
+	         Breakout - checked with this one: Breakout's paddle fine,
+	         bench 2026-12-16, with Vmachine.c's pad_clk through WSYNC.) */
 	      extern CLOCK pad_clk;
 	      static CLOCK pad_released_at;
 	      const int pad_release = (tiaWrite[VBLANK] & 0x80) || (CLOCK)(pad_clk - pad_released_at) > 2 * 19912;
