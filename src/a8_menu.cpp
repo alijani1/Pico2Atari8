@@ -458,9 +458,15 @@ const char *a8_menu_pick(void) {
     drive.kind[0] = 0;
     strcpy(drive.name, "ROM Drive (USB)");
 
+#ifdef PICO_XL
+    xl_dbg("[menu] %lu ms  draw\r\n", (unsigned long)millis());
+#endif
     draw_frame();
     int sel = 0, top = 0;
     draw_list(top, sel);
+#ifdef PICO_XL
+    xl_dbg("[menu] %lu ms  the list shown\r\n", (unsigned long)millis());
+#endif
     if (found == 0) draw_empty();
 
     /* Wait for everything to be released (the press that started us). */

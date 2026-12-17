@@ -50,6 +50,9 @@ extern "C" void romfs_cache_reset(void) {}
  * writing it (USB ROM drive mode, pico_drive.cpp) uses its physical offset. */
 #include <hardware/structs/watchdog.h>
 #include "pico_handoff.h"
+#ifdef PICO_XL
+#include "xl_board.h"                    /* xl_dbg: the debug UART */
+#endif
 
 /* Hosted builds: where the host's ROM drive is if it didn't pass it (set per
  * env in platformio.ini; defaults = the Quad). */
@@ -750,6 +753,9 @@ static uint32_t card_copy_file(const char *p, uint32_t phys, uint32_t cap) {
             ok = f.read(sec, n) == n;
             if (!ok) Serial.printf("[romfs] %s: read failed at %lu%c", p, (unsigned long)done, 10);
             if (ok && memcmp(a8_flash_read(phys + done), sec, 4096) != 0) {
+#ifdef PICO_XL
+                xl_dbg("[romfs] %lu ms  write 0x%06lx\r\n", (unsigned long)millis(), (unsigned long)(phys + done));
+#endif
                 a8_flash_write_sector(phys + done, sec);
                 written += 4096;
             }
@@ -771,6 +777,9 @@ static void card_copy_roms(void) {
         char want[16];
         snprintf(want, sizeof(want), "/%s", CARD_ROMS[i]);
         if (find_file(want)) continue;                     /* (the flash drive's) */
+#ifdef PICO_XL
+        xl_dbg("[romfs] %lu ms  %s into flash...\r\n", (unsigned long)millis(), card_rom_at(i));
+#endif
         card_rom_size[i] = (uint16_t)card_copy_file(card_rom_at(i),
                                A8_CARD_COPY_PHYS + CARD_GAME_MAX + i * CARD_ROM_SLOT, CARD_ROM_SLOT);
     }
@@ -885,8 +894,14 @@ extern "C" void romfs_list(romfs_list_cb cb, void *ctx) {
 #ifdef A8_SD
     if (sd_on) {
         const bool more = sd_list_dir("", 0, false, cb, ctx);
+#ifdef PICO_XL
+        xl_dbg("[romfs] %lu ms  the card's walk done, heap free %d\r\n", (unsigned long)millis(), rp2040.getFreeHeap());
+#endif
 #ifdef A8_SD_FLASH_MAP
         card_copy_roms();                        /* (the OS ROMs it saw: into flash) */
+#endif
+#ifdef PICO_XL
+        xl_dbg("[romfs] %lu ms  the OS ROMs done\r\n", (unsigned long)millis());
 #endif
         if (!more || !vol) return;
         SdFlashCtx k = { cb, ctx, true };
