@@ -197,6 +197,9 @@ static const char *zip_kind(const char *path) {
         list_zips_read++;
     }
 #endif
+#ifdef PICO_XL
+    xl_dbg("[menu] %lu ms  %s read whole\r\n", (unsigned long)millis(), path);
+#endif
     buf = a8_display_scratch(&cap);                /* idle until a game starts */
     if (romfs_map(path, &zip, &zsize)) {
         /* the whole scratch is free for unpacking */
@@ -243,6 +246,10 @@ static void list_progress(void) {
 
 static bool add_game(const char *path, const char *display, uint32_t size, void *) {
     list_files++;
+#ifdef PICO_XL
+    xl_dbg("[menu] %lu ms  file %lu: %s (%lu bytes), heap free %d\r\n", (unsigned long)millis(),
+           (unsigned long)list_files, path, (unsigned long)size, rp2040.getFreeHeap());
+#endif
     list_progress();
     if (!supported(path) || size == 0) return true;
     const unsigned long t0 = millis();
