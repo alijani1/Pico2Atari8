@@ -551,6 +551,9 @@ unsigned pad_trace_n = 0;
    without per-game constants (Breakout scans ~1086..8531, Kaboom
    ~2593..10146). pad_frame_* collect the current frame's polls. */
 unsigned pad_win_lo[4], pad_win_hi[4];
+/* Pico2Atari8: VBLANK writes that left the dump let go (no restart of the
+   pots' charge, Memory.c) - the host's 5 s line reads and clears it */
+unsigned vcs_pad_rewrites;
 unsigned pad_frame_first[4], pad_frame_last[4];
 
 void

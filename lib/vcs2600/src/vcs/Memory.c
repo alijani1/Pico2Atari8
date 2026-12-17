@@ -523,7 +523,23 @@ decWrite (ADDRESS a, BYTE b)
 	         sprite hits left edge at ~1800 CPU cycles, right edge at
 	         ~2750 cycles — ~950-cycle window. Axis inverted so clockwise
 	         physical rotation → sprite RIGHT (real Atari convention). */
-	      if (base_opts.lcon == PADDLE || base_opts.rcon == PADDLE) {
+	      /* Pico2Atari8: the pots' charge (paddle[].pos) restarts only where
+	         the dump is let go - bit 7 from 1 to 0, as on the TIA, where a
+	         write that leaves it 0 changes nothing. Restarted at every such
+	         write, a game writing VBLANK again in a frame (Kaboom! in play)
+	         moved its paddles with the cycles its game and sound code took
+	         before that write: a paddle held still bobbed with the sound
+	         (bench 2026-12-16; the 5200 core's Kaboom! still). A game that
+	         never dumps: restarted once two frames have gone by, as before.
+	         (The comment below: the guard was tried and reverted for
+	         Breakout - TODO: check Breakout's paddle with this one.) */
+	      extern CLOCK pad_clk;
+	      extern unsigned vcs_pad_rewrites;
+	      static CLOCK pad_released_at;
+	      const int pad_release = (tiaWrite[VBLANK] & 0x80) || (CLOCK)(pad_clk - pad_released_at) > 2 * 19912;
+	      if (!pad_release) vcs_pad_rewrites++;
+	      else pad_released_at = pad_clk;
+	      if (pad_release && (base_opts.lcon == PADDLE || base_opts.rcon == PADDLE)) {
 	        int pvals[4];
 	        emu_ReadAllPaddles(pvals);
 	        if (vcs_portsSwapped()) {     /* DB SwapPorts: exchange the port pairs */

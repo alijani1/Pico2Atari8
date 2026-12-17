@@ -410,6 +410,7 @@ static bool game_is_disk(void) {
 #ifdef A8_VCS
 /* An Atari 2600 game: the controls, then one frame (its sound waits for
  * room in the ring: real time). MENU held: back to the game list. */
+extern "C" unsigned vcs_pad_rewrites;    /* lib/vcs2600 Memory.c: VBLANK writes that didn't restart the pots */
 static void loop_2600(void) {
     if (a8_input_frame()) {
         pico_audio_amp_off();
@@ -437,6 +438,14 @@ static void loop_2600(void) {
         pico_audio_report();       /* (the XL: its HDMI copy's ring, gaps and dry feeds - a TV drop-out) */
 #endif
         paddles_report();          /* (a paddle's noise: held still, its counts' spread) */
+        {
+            static uint32_t last_rw = 0;
+            Serial.printf("[2600] VBLANK writes leaving the pots charging: %lu%c", (unsigned long)(vcs_pad_rewrites - last_rw), 10);
+#ifdef PICO_XL
+            xl_dbg("[2600] VBLANK writes leaving the pots charging: %lu\r\n", (unsigned long)(vcs_pad_rewrites - last_rw));
+#endif
+            last_rw = vcs_pad_rewrites;
+        }
         busy = frames = 0;
         last = now;
     }
