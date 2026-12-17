@@ -1632,6 +1632,12 @@ static void xl_test_tick(void) {
 }
 #define XL_TEST_TICK() xl_test_tick()
 #define XL_TEST_LCD_ON() (xl_test_phase != 1)
+#elif defined(XL_LCD_OFF_IN_GAME)
+/* A test build: no LCD pushes in a game (no SPI1 traffic beside HDMI; the
+ * panel keeps the game list's last picture) - are HDMI drop-outs the LCD's?
+ * TODO: a saved setting (LCD with HDMI: on / off) if they are. */
+#define XL_TEST_TICK() ((void)0)
+#define XL_TEST_LCD_ON() false
 #else
 #define XL_TEST_TICK() ((void)0)
 #define XL_TEST_LCD_ON() true
