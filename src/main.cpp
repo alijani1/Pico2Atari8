@@ -417,6 +417,25 @@ static void loop_2600(void) {
         handoff_volume_write(pico_audio_get_volume_pct());
         handoff_relaunch_arcade();
     }
+    if (a8_input_take_game_settings()) {
+        /* the keyboard's gear key: Game Settings over the paused game, as
+         * an 8-bit game's (loop, below) */
+        pico_audio_amp_off();
+        a8_display_stop();
+        pico_audio_menu_sound(A8_SAMPLE_RATE, 0);
+        a8_gamecfg_screen(game_title(), false, true, false);
+        pico_audio_menu_sound(0, 0);
+        a8_display_start();
+        pico_audio_amp_on();
+        return;
+    }
+    if (a8_input_osk_paused()) {
+        /* keyboard open: the game holds still (Settings > Keyboard), as an
+         * 8-bit game's - it runs while a key is typed */
+        a8_display_refresh();
+        a8_silent_frame();
+        return;
+    }
     uint32_t t0 = time_us_32();
     on_emu_stack(vcs_frame_stack);
     static uint32_t busy = 0, frames = 0, last = 0;

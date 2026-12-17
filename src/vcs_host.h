@@ -18,6 +18,16 @@ void vcs_game_frame(void);               /* one frame (controls read first) */
 bool vcs_running(void);
 uint32_t vcs_frames(void);
 uint16_t vcs_pc(void);
+/* The console's switches (the on-screen keyboard's 2600 keys): a difficulty
+ * switch (0 left, 1 right) at B, the TV type at colour; flipped. */
+int  vcs_difficulty_b(int which);
+void vcs_toggle_difficulty(int which);
+int  vcs_color(void);
+void vcs_toggle_color(void);
+#else
+static inline bool vcs_running(void) { return false; }
+static inline int  vcs_difficulty_b(int which) { (void)which; return 1; }
+static inline int  vcs_color(void) { return 1; }
 #endif
 
 #endif

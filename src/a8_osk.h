@@ -8,6 +8,15 @@
 #define A8_OSK_GAME  (-101)     /* the gear "key": Game Settings (DRV is there now) */
 #define A8_OSK_RESET (-102)     /* RST: the Atari's RESET key (a warm start, once) */
 #define A8_OSK_CTRL  (-103)     /* CTRL: held for the next key typed (a8_osk_ctrl) */
+/* A 2600 game's keys (A8_VCS: a8_osk.cpp's 2600 layout, vcs_host.cpp): the
+ * switches flip on a press; RESET, SELECT and the keypad's keys are typed
+ * (held while fire is, as a key - a8_input.key) */
+#define A8_OSK_VCS_LDIFF (-104) /* the left difficulty switch, A / B */
+#define A8_OSK_VCS_RDIFF (-105) /* the right one */
+#define A8_OSK_VCS_COLOR (-106) /* the TV type switch, colour / B&W */
+#define A8_OSK_VCS_RESET  0x1000
+#define A8_OSK_VCS_SELECT 0x1001
+#define A8_OSK_VCS_PAD    0x1010 /* + 0..11: 1-9, *, 0, # (the keypad controller) */
 
 struct A8Key {
     const char *label;
@@ -31,5 +40,8 @@ void a8_osk_cursor(int *row, int *idx);
  * again, or the keyboard closed, it lets go. */
 bool a8_osk_ctrl(void);
 void a8_osk_set_ctrl(bool on);
+/* The 2600 layout's switch keys show where the switches are now (after one
+ * is flipped; a8_osk_open does it too). */
+void a8_osk_vcs_labels(void);
 
 #endif

@@ -81,6 +81,7 @@
 #include "a8_platform.h"
 #include "a8_display.h"
 #include "a8_osk.h"
+#include "vcs_host.h"
 #include "a8_settings.h"
 #include "pico_5200ctl.h"
 #include "pico_paddles.h"
@@ -1205,6 +1206,25 @@ bool a8_input_frame(void) {
             in.trig[0] = 0;
             a8_osk_close();
         }
+#ifdef A8_VCS
+        /* a 2600 switch: flipped, shown on its key and as a toast */
+        if (fire_edge && (a8_osk_key() == A8_OSK_VCS_LDIFF || a8_osk_key() == A8_OSK_VCS_RDIFF)) {
+            const int w = a8_osk_key() == A8_OSK_VCS_RDIFF;
+            vcs_toggle_difficulty(w);
+            a8_osk_vcs_labels();
+            a8_display_toast(w ? (vcs_difficulty_b(1) ? "R DIFF: B" : "R DIFF: A")     /* (11 characters at most) */
+                               : (vcs_difficulty_b(0) ? "L DIFF: B" : "L DIFF: A"));
+            in.trig[0] = 0;
+            if (a8_settings.keyboard == A8_KBD_ONE_KEY) a8_osk_close();
+        }
+        if (fire_edge && a8_osk_key() == A8_OSK_VCS_COLOR) {
+            vcs_toggle_color();
+            a8_osk_vcs_labels();
+            a8_display_toast(vcs_color() ? "COLOR" : "B/W");
+            in.trig[0] = 0;
+            if (a8_settings.keyboard == A8_KBD_ONE_KEY) a8_osk_close();
+        }
+#endif
         if (fire_edge && a8_osk_key() == A8_OSK_CTRL) {     /* CTRL: with the next key */
             a8_osk_set_ctrl(!a8_osk_ctrl());
             in.trig[0] = 0;

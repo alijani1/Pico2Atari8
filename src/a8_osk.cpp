@@ -26,6 +26,16 @@
  *    7   8   9   RESET
  *    *   0   #    gear
  *
+ * In a 2600 game (A8_VCS) only what the 2600 has: its keypad controller's
+ * keys, the console's switches (the difficulty and TV type ones show where
+ * they are) and the gear:
+ *
+ *    1   2   3   RESET
+ *    4   5   6   SELECT
+ *    7   8   9   LEFT DIFF B
+ *    *   0   #   RIGHT DIFF B
+ *    COLOR       gear
+ *
  * Opened by holding Blue (a8_input.cpp), drawn over the bottom of the
  * picture by a8_display.cpp. The cursor moves on a 10-column grid; up/down
  * land on whichever key covers the same column.
@@ -33,6 +43,7 @@
 #include <stddef.h>
 #include "a8_osk.h"
 #include "a8_platform.h"
+#include "vcs_host.h"
 
 extern "C" {
 #include "akey.h"
@@ -58,6 +69,18 @@ static const A8Key PAD2[] = { P("4", AKEY_5200_4), P("5", AKEY_5200_5), P("6", A
 static const A8Key PAD3[] = { P("7", AKEY_5200_7), P("8", AKEY_5200_8), P("9", AKEY_5200_9), { "RESET", AKEY_5200_RESET, 4 } };
 static const A8Key PAD4[] = { P("*", AKEY_5200_ASTERISK), P("0", AKEY_5200_0), P("#", AKEY_5200_HASH),
                               { "@", A8_OSK_GAME, 4 } };   /* the gear */
+#ifdef A8_VCS
+/* (not const: the switch keys' labels follow the switches) */
+static A8Key VPAD1[] = { P("1", A8_OSK_VCS_PAD + 0), P("2", A8_OSK_VCS_PAD + 1), P("3", A8_OSK_VCS_PAD + 2),
+                         { "RESET", A8_OSK_VCS_RESET, 4 } };
+static A8Key VPAD2[] = { P("4", A8_OSK_VCS_PAD + 3), P("5", A8_OSK_VCS_PAD + 4), P("6", A8_OSK_VCS_PAD + 5),
+                         { "SELECT", A8_OSK_VCS_SELECT, 4 } };
+static A8Key VPAD3[] = { P("7", A8_OSK_VCS_PAD + 6), P("8", A8_OSK_VCS_PAD + 7), P("9", A8_OSK_VCS_PAD + 8),
+                         { "LEFT DIFF B", A8_OSK_VCS_LDIFF, 4 } };
+static A8Key VPAD4[] = { P("*", A8_OSK_VCS_PAD + 9), P("0", A8_OSK_VCS_PAD + 10), P("#", A8_OSK_VCS_PAD + 11),
+                         { "RIGHT DIFF B", A8_OSK_VCS_RDIFF, 4 } };
+static A8Key VPAD5[] = { { "COLOR", A8_OSK_VCS_COLOR, 6 }, { "@", A8_OSK_GAME, 4 } };   /* the gear */
+#endif
 #undef P
 #undef K
 
@@ -66,6 +89,18 @@ static const Row KEYBOARD[A8_OSK_ROWS] = {
     { ROW1, 10 }, { ROW2, 10 }, { ROW3, 10 }, { ROW4, 10 }, { ROW5, 9 },
 };
 static const Row KEYPAD[4] = { { PAD1, 4 }, { PAD2, 4 }, { PAD3, 4 }, { PAD4, 4 } };
+#ifdef A8_VCS
+static const Row VCS[5] = { { VPAD1, 4 }, { VPAD2, 4 }, { VPAD3, 4 }, { VPAD4, 4 }, { VPAD5, 2 } };
+
+void a8_osk_vcs_labels(void) {
+    if (!vcs_running()) return;
+    VPAD3[3].label = vcs_difficulty_b(0) ? "LEFT DIFF B" : "LEFT DIFF A";
+    VPAD4[3].label = vcs_difficulty_b(1) ? "RIGHT DIFF B" : "RIGHT DIFF A";
+    VPAD5[0].label = vcs_color() ? "COLOR" : "B/W";
+}
+#else
+void a8_osk_vcs_labels(void) {}
+#endif
 
 static volatile bool open_ = false;
 static const Row *ROWS = KEYBOARD;
@@ -79,9 +114,13 @@ void a8_osk_set_ctrl(bool on) { ctrl_ = on; }
 bool a8_osk_is_open(void) { return open_; }
 void a8_osk_open(void) {
     const Row *want = a8_is_5200() ? KEYPAD : KEYBOARD;
+    int rows = want == KEYPAD ? 4 : A8_OSK_ROWS;
+#ifdef A8_VCS
+    if (vcs_running()) { want = VCS; rows = 5; a8_osk_vcs_labels(); }
+#endif
     if (want != ROWS) {                       /* the other layout: start at its first key */
         ROWS = want;
-        n_rows = want == KEYPAD ? 4 : A8_OSK_ROWS;
+        n_rows = rows;
         cur_row = cur_idx = 0;
     }
     open_ = true;

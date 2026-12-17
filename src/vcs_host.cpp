@@ -29,6 +29,7 @@
 #include "a8_zip.h"
 #include "pico_audio.h"
 #include "pico_romfs.h"
+#include "a8_osk.h"
 
 extern "C" {
 #include "screen.h"                          /* atari800: Screen_atari */
@@ -201,8 +202,30 @@ extern "C" int emu_GetPad(void) {
     if (a8_input.trig[1]) k |= MASK_JOY1_BTN;
     if (a8_input.start)  k |= MASK_KEY_USER1;   /* RESET */
     if (a8_input.select) k |= MASK_KEY_USER2;   /* SELECT */
+    /* (the on-screen keyboard's RESET / SELECT, held while its fire is) */
+    if (a8_input.key == A8_OSK_VCS_RESET)  k |= MASK_KEY_USER1;
+    if (a8_input.key == A8_OSK_VCS_SELECT) k |= MASK_KEY_USER2;
     return k;
 }
+
+/* The on-screen keyboard's keypad key (a8_input.key) to the keypad
+ * controller: on each port that has one (the game's database entry), or the
+ * left one. vcs_setKeypad: bit row * 3 + column = the key's index here. */
+static void keypad_from_osk(void) {
+    const int k = a8_input.key;
+    const int bits = (k >= A8_OSK_VCS_PAD && k < A8_OSK_VCS_PAD + 12) ? 1 << (k - A8_OSK_VCS_PAD) : 0;
+    const bool l = vcs_leftController() == VCS_KEYPAD, r = vcs_rightController() == VCS_KEYPAD;
+    vcs_setKeypad(0, (l || !r) ? bits : 0);
+    vcs_setKeypad(1, r ? bits : 0);
+}
+
+int  vcs_difficulty_b(int which) { return which ? nOptions_P2Diff : nOptions_P1Diff; }
+void vcs_toggle_difficulty(int which) {
+    if (which) nOptions_P2Diff = !nOptions_P2Diff;
+    else nOptions_P1Diff = !nOptions_P1Diff;
+}
+int  vcs_color(void) { return nOptions_Color; }
+void vcs_toggle_color(void) { nOptions_Color = !nOptions_Color; }
 
 /* The core wants each paddle's RC time, 0..2000 (2000: none - the line
  * never charges). a8_input's pots are the 8-bit's 1..228, over the same
@@ -256,6 +279,7 @@ void vcs_game_start(const char *path) {
 /* Core 0, each frame (after a8_input_frame() has read the controls). */
 void vcs_game_frame(void) {
     if (!running_2600) return;                 /* (its start found no room) */
+    keypad_from_osk();
     vcs_Input(0);
     vcs_Step();
 }
