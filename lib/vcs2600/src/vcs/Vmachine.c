@@ -750,7 +750,18 @@ do_hsync (void)
     {
       int stall = (tv_width - ebeamx) / 3 - 3;
       if (stall > 0)
-        clk += stall;
+        {
+          extern CLOCK pad_clk;
+          clk += stall;
+          /* Pico2Atari8: the paddles' clock too - the pots charge on
+             through a WSYNC's stall. Without it pad_clk counted only the
+             cycles run, so a poll's place in the charge moved with each
+             line's work: Kaboom!'s bucket bobbed once bombs fell (a pot
+             value held still, bench 2026-12-16), steady before. (Its
+             "no hsync fixup" was for the old fixup that ran clk
+             backwards; this one runs it forwards, as time goes.) */
+          pad_clk += stall;
+        }
     }
   hbeam_state = HSYNCSTATE;
   ebeamx = -tv_hsync;
