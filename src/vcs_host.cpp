@@ -204,6 +204,38 @@ static void stretch_track(void) {
 #endif
 }
 
+/* PAL or NTSC, from the game itself: a frame (VSYNC to VSYNC - the core's
+ * frame ends once each) is 262 lines x 76 cycles = 19912 on NTSC, 312 x 76
+ * = 23712 on PAL. The cycles per frame (pad_clk: monotonic, WSYNC's stalls
+ * in) over 30 frames, from 2 s in (a start-up screen may run any length):
+ * more than 287 lines' worth -> PAL, under -> NTSC (each settled after
+ * three such checks alike). PAL: 50 frames a second (frame_samples: the
+ * speed and the sound's pitch) and the PAL colours (Display.c). There was
+ * none: a PAL game ran 20 % fast in NTSC colours (Star Raiders, bench). */
+extern "C" unsigned long pad_clk;          /* (CLOCK: types.h) */
+extern "C" void vcs_palette_pal(int pal);
+static unsigned long tv_clk0 = 0;
+static int tv_frames = 0, tv_votes = 0;
+static void tv_track(void) {
+    if (++tv_frames == 120) tv_clk0 = pad_clk;           /* (2 s in) */
+    if (tv_frames < 150) return;
+    const unsigned per = (unsigned)(pad_clk - tv_clk0) / 30;
+    tv_frames = 120;
+    tv_clk0 = pad_clk;
+    const bool pal = per > 287u * 76u;
+    if (pal == (tv_hertz == 50)) { tv_votes = 0; return; }
+    if (++tv_votes < 3) return;
+    tv_votes = 0;
+    tv_hertz = pal ? 50 : 60;
+    sound_acc = 0;
+    vcs_palette_pal(pal);
+    a8_display_palette_changed();
+    Serial.printf("[2600] %s: %u cycles a frame (%u lines)\n", pal ? "PAL" : "NTSC", per, per / 76);
+#ifdef PICO_XL
+    xl_dbg("[2600] %s: %u cycles a frame (%u lines)\r\n", pal ? "PAL" : "NTSC", per, per / 76);
+#endif
+}
+
 static volatile uint32_t frames_2600 = 0;
 uint32_t vcs_frames(void) { return frames_2600; }
 
@@ -212,6 +244,7 @@ extern "C" void emu_DrawScreenPal16(unsigned char *VBuf, int width, int height, 
     (void)VBuf; (void)width; (void)height; (void)stride;
     push_frame_sound();
     stretch_track();
+    tv_track();
     a8_display_frame();
     frames_2600++;
 }
@@ -291,6 +324,7 @@ void vcs_game_start(const char *path) {
     memset(Screen_atari, 0, Screen_WIDTH * Screen_HEIGHT);
     heap_used = 0;
     vcs_top = -1;                              /* (the TV type's place, until it's seen the game) */
+    tv_frames = tv_votes = 0;
     sound_acc = 0;
     vcs_Init();
     vcs_ClearOverrides();

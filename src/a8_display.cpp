@@ -597,6 +597,7 @@ void a8_display_core1_loop(void) {
     }
 }
 void a8_display_set_stretch(int top, int lines) { (void)top; (void)lines; }   /* (24 / 192 only) */
+void a8_display_palette_changed(void) { a8_display_palette(); }
 #endif  /* !A8_HDMI */
 
 void a8_display_stats(uint32_t *shown, uint32_t *skipped) {
@@ -1348,6 +1349,13 @@ void a8_display_set_stretch(int top, int lines) {
     if (lines < 1) lines = 1;
     if (top + lines > SCR_H) lines = SCR_H - top;
     for (int y = 0; y < SCR_H; y++) hdmi_src_row[y] = (uint8_t)(top + y * lines / SCR_H);
+}
+
+void a8_display_palette_changed(void) {
+    hdmi_pal_atari();
+#ifdef A8_LCD_MIRROR
+    lcd_redraw = true;                   /* (every row: their colours changed) */
+#endif
 }
 
 void a8_display_start(void) {

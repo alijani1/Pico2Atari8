@@ -19,7 +19,9 @@ void a8_display_set_fps(bool on);
 /* Scale STRETCH spreads the picture's rows top .. top + lines - 1 over all
  * 240 (an 8-bit game: 24 and 192, the playfield; a 2600 game: the lines it
  * draws, vcs_host.cpp). HDMI builds (the LCD mirror too); else none. */
-void a8_display_set_stretch(int top, int lines);  /* "E60 S58" overlay (Settings > FPS display) */
+void a8_display_set_stretch(int top, int lines);
+/* Colours_table changed in a game (a PAL 2600 game's palette): the screens' colours again. */
+void a8_display_palette_changed(void);  /* "E60 S58" overlay (Settings > FPS display) */
 void a8_display_toast(const char *text);   /* message top-left for 2 s (digits, D E F I N O R S V) */
 void a8_display_stats(uint32_t *shown, uint32_t *skipped);
 /* Average push time (us) and rows sent per push, since the last call. */

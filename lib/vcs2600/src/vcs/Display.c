@@ -63,6 +63,23 @@ static void create_cmap(void)
 }
 
 
+/* Pico2Atari8: the palette for a PAL game (vcs_host.cpp finds it: 312 lines
+   a frame) or back to NTSC. PAL's 16 hues aren't NTSC's: each PAL hue row
+   takes the NTSC row nearest its colour (its 8 brightnesses as they are) -
+   0, 1, 14, 15 grey; 2 gold, 3 yellow-green, 4 orange, 5 green, 6 red,
+   7 cyan-green, 8 magenta, 9 light blue, 10 purple, 11 blue, 12 / 13
+   violet-blue. TODO: a measured PAL palette (this is close, not exact). */
+void vcs_palette_pal(int pal)
+{
+	static const unsigned char FROM_NTSC[16] = { 0, 0, 1, 13, 2, 12, 4, 11, 5, 9, 6, 8, 7, 7, 0, 0 };
+	int i;
+	for (i = 0; i < 256; i++)
+	{
+		long c = colortable[pal ? (FROM_NTSC[i >> 4] << 4) | (i & 15) : i];
+		emu_SetPaletteEntry((unsigned char)(c >> 16), (unsigned char)(c >> 8), (unsigned char)c, i);
+	}
+}
+
 /* Create the main application shell */
 static void create_window()
 {
