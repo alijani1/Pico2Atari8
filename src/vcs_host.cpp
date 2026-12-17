@@ -144,9 +144,12 @@ static unsigned frame_samples(void) {
     return n > VCS_MAX_FRAME_SAMPLES ? VCS_MAX_FRAME_SAMPLES : n;
 }
 
+/* Its buffers in the 8-bit machine's RAM (emu_Malloc, vcs_game_start), not
+ * static: the Duo XL's game list has ~5 KB of heap to spare, and 1.5 KB more
+ * of static RAM left it stuck at start-up. */
+static uint8_t *raw;
+static int16_t *pcm;
 static void push_frame_sound(void) {
-    static uint8_t raw[VCS_MAX_FRAME_SAMPLES];
-    static int16_t pcm[VCS_MAX_FRAME_SAMPLES];
     const unsigned n = frame_samples();
     Tia_process(raw, (unsigned short)n);
     for (unsigned i = 0; i < n; i++) pcm[i] = (int16_t)(((int)raw[i] - 128) * 200);
@@ -180,15 +183,21 @@ extern "C" void emu_DrawVsync(void) {}
 extern "C" int emu_GetPad(void) {
     int k = 0;
     const uint8_t s0 = a8_input.stick[0], s1 = a8_input.stick[1];
+    /* The core's stick has left and right the other way round (Keyboard.c
+     * keyjoy: MASK_*_RIGHT is the stick's left line - MCUME's quirk;
+     * PicoCartReader swaps them too): a stick's left / right swapped here.
+     * A paddle's buttons are those same lines, and right as they are. */
+    const bool swap0 = vcs_leftController() != VCS_PADDLE;    /* port 1 (P0) */
+    const bool swap1 = vcs_rightController() != VCS_PADDLE;   /* port 2 (P1) */
     if (s0 & A8_UP)    k |= MASK_JOY2_UP;
     if (s0 & A8_DOWN)  k |= MASK_JOY2_DOWN;
-    if (s0 & A8_LEFT)  k |= MASK_JOY2_LEFT;
-    if (s0 & A8_RIGHT) k |= MASK_JOY2_RIGHT;
+    if (s0 & A8_LEFT)  k |= swap0 ? MASK_JOY2_RIGHT : MASK_JOY2_LEFT;
+    if (s0 & A8_RIGHT) k |= swap0 ? MASK_JOY2_LEFT : MASK_JOY2_RIGHT;
     if (a8_input.trig[0]) k |= MASK_JOY2_BTN;
     if (s1 & A8_UP)    k |= MASK_JOY1_UP;
     if (s1 & A8_DOWN)  k |= MASK_JOY1_DOWN;
-    if (s1 & A8_LEFT)  k |= MASK_JOY1_LEFT;
-    if (s1 & A8_RIGHT) k |= MASK_JOY1_RIGHT;
+    if (s1 & A8_LEFT)  k |= swap1 ? MASK_JOY1_RIGHT : MASK_JOY1_LEFT;
+    if (s1 & A8_RIGHT) k |= swap1 ? MASK_JOY1_LEFT : MASK_JOY1_RIGHT;
     if (a8_input.trig[1]) k |= MASK_JOY1_BTN;
     if (a8_input.start)  k |= MASK_KEY_USER1;   /* RESET */
     if (a8_input.select) k |= MASK_KEY_USER2;   /* SELECT */
@@ -220,9 +229,13 @@ void vcs_game_start(const char *path) {
     sound_acc = 0;
     vcs_Init();
     vcs_ClearOverrides();
-    static char file[160];
-    strncpy(file, path, sizeof(file) - 1);
-    file[sizeof(file) - 1] = 0;
+    /* (the path and the sound's buffers in its RAM too: no static RAM, above) */
+    const size_t len = strlen(path);
+    char *file = (char *)emu_Malloc((int)len + 1);
+    raw = (uint8_t *)emu_Malloc(VCS_MAX_FRAME_SAMPLES);
+    pcm = (int16_t *)emu_Malloc(VCS_MAX_FRAME_SAMPLES * 2);
+    if (!file || !raw || !pcm) return;         /* (emu_Malloc logged it) */
+    memcpy(file, path, len + 1);
     vcs_Start(file);
     /* (vcs_Start sets the TV type again - a PAL game: its 228 lines from row
      * 6, not the 192 from row 24 vcs_Init's tv_on placed) */
@@ -235,6 +248,7 @@ void vcs_game_start(const char *path) {
 
 /* Core 0, each frame (after a8_input_frame() has read the controls). */
 void vcs_game_frame(void) {
+    if (!running_2600) return;                 /* (its start found no room) */
     vcs_Input(0);
     vcs_Step();
 }
