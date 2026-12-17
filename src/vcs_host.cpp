@@ -169,18 +169,29 @@ static void push_frame_sound(void) {
     }
 }
 
-/* The lines the game draws (from the end of its VBLANK to the next;
- * Vmachine.c do_vblank): centred in the 240 rows (every Scale mode), and
+/* The lines the game draws (the last line rastered + 1: Raster.c
+ * tv_raster, Vmachine.c tv_display - each frame's end): centred in the 240 rows (every Scale mode), and
  * Scale STRETCH fits them to the screen - not the 8-bit's fixed 192 from
  * row 24: a 2600 game draws as many as it likes (often 200+), and the
  * bottom ones were cut off (bench, 2026-12-16: in STRETCH, and past row
  * 240 - the 216th line - in the others, e.g. Star Raiders). The most in
  * half a second: a longer picture at once, a shorter one only once it's
  * lasted 2 s (no bouncing on a frame that ends early). */
-extern "C" { int vcs_frame_lines = 0; }
+extern "C" { int vcs_frame_lines = 0, vcs_line_last = -1; }
 static int stretch_lines = 0, stretch_win = 0, stretch_frames = 0, stretch_lower = 0;
 static void stretch_track(void) {
     int n = vcs_frame_lines;
+#ifdef PICO_XL
+    {   /* TODO: remove - the bench: the count as the game draws (every 5 s) */
+        static int dbg_frames = 0, dbg_lo = 999, dbg_hi = -1;
+        if (n < dbg_lo) dbg_lo = n;
+        if (n > dbg_hi) dbg_hi = n;
+        if (++dbg_frames >= 300) {
+            xl_dbg("[2600] lines drawn %d..%d, fitted %d from row %d\r\n", dbg_lo, dbg_hi, stretch_lines, vcs_top);
+            dbg_frames = 0; dbg_lo = 999; dbg_hi = -1;
+        }
+    }
+#endif
     if (n > Screen_HEIGHT) n = Screen_HEIGHT;
     if (n > stretch_win) stretch_win = n;
     if (++stretch_frames < 30) return;

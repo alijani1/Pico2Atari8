@@ -834,6 +834,7 @@ update_registers (void)
 VCS_RAM void
 tv_raster (int line)
 {
+  { extern int vcs_line_last; if (line > vcs_line_last) vcs_line_last = line; }   /* Pico2Atari8 (tv_display) */
   if (line >= vcs_rows || line < 0)    /* Pico2Atari8: the host's rows (was 240) */
   {
       update_registers ();

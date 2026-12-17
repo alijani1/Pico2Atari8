@@ -189,6 +189,9 @@ volatile int vcs_frame_end = 0;
 /* Displays the tv screen */
 void tv_display (void)
 {
+  /* Pico2Atari8: the lines drawn this frame (Raster.c tv_raster: the last
+     one + 1), for the host's fit (vcs_host.cpp) */
+  { extern int vcs_frame_lines, vcs_line_last; vcs_frame_lines = vcs_line_last + 1; vcs_line_last = -1; }
   vcs_frame_end = 1;
   /* Only display if the frame is a valid one. */
   //if ( (tv_counter % nOptions_SkipFrames) == 0)
@@ -690,9 +693,6 @@ do_vblank (BYTE b)
   if (b & 0x02)
     {
       /* Start vertical blank */
-      /* Pico2Atari8: the lines drawn this frame (for Scale STRETCH) */
-      { extern int vcs_frame_lines; if (vbeam_state == DRAWSTATE) vcs_frame_lines = ebeamy;
-        else if (vbeam_state == OVERSTATE) vcs_frame_lines = 240; }
       vbeam_state = VBLANKSTATE;
 #ifdef snd
 //	  Tia_process(sounddata, SoundBufSize);
