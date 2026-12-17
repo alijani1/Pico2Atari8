@@ -68,7 +68,14 @@ extern "C" void a8_idle(void) { tight_loop_contents(); }
 
 /* ---- the emulator's stack ------------------------------------------- */
 
-#if defined(PICO_FRUITJAM) && defined(A8_USB_HOST)
+#if defined(PICO_XL)
+/* 12 KB on the Duo XL: its heap is short with HDMI sound, the LCD and the
+ * menus' canvas - the debug build had ~200 bytes left in the card's walk and
+ * froze there (2026-12-16). The most seen: 7336 bytes (an 8-bit game), ~2 KB
+ * (the 2600) - the log's "emulator stack N bytes used" / "stack N".
+ * TODO: confirm no 8-bit game comes near 12 KB (a disk game's SIO, a zip). */
+static const uint32_t EMU_STACK_WORDS = 3072;
+#elif defined(PICO_FRUITJAM) && defined(A8_USB_HOST)
 /* 16 KB: the USB host's buffers took the RAM (a game was seen using 7 KB;
  * the start-up log reports the use - "emulator stack N bytes used") */
 static const uint32_t EMU_STACK_WORDS = 4096;
