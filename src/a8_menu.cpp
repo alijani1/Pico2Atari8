@@ -25,8 +25,18 @@
 #include "a8_unzip_core.h"
 #include "a8_platform.h"
 #include "vcs_host.h"
+#ifdef PICO_XL
+#include "xl_board.h"                    /* xl_dbg: the debug UART */
+#endif
 
+#ifdef PICO_XL
+/* (the Duo XL: its list at the end of the Atari screen buffer, below - 300
+ * of a card's 174-byte entries leave its first 39 KB to the zip's unpacking
+ * and the scan's zip directories, 2026-12-16) */
+static const int MAX_GAMES = 300;      /* + the Settings and ROM drive rows */
+#else
 static const int MAX_GAMES = 128;      /* + the Settings and ROM drive rows */
+#endif
 #ifdef A8_SD
 struct Game { char path[128]; char name[40]; bool osb; char kind[5]; };   /* (a card's long names) */
 #else
@@ -95,6 +105,9 @@ PSRAM static Game games[MAX_GAMES + 2];
 extern "C" uint8_t *a8_screen_scratch(size_t *size);    /* a8_platform.c */
 static_assert(384 * 240 - (MAX_GAMES + 2) * sizeof(Game) - 8 >= 32768 + 4096,
               "the game list must stay clear of a8_zip.cpp's dictionary and sector");
+static const size_t XL_CD_AT = 8192;     /* the scan's zip directory (16 KB + 22 at most), add_game */
+static_assert(384 * 240 - (MAX_GAMES + 2) * sizeof(Game) - 8 >= XL_CD_AT + 16384 + 22,
+              "the game list must stay clear of the scan's zip directory");
 static Game *xl_games(void) {
     size_t cap;
     uint8_t *s = a8_screen_scratch(&cap);
@@ -156,14 +169,27 @@ static const char *zip_kind(const char *path) {
         /* (into the heap, not the canvas: the screen keeps showing the
          * scan - a canvas lent out shows black, a8_display.cpp) */
         if (sig == 0x06054b50u && cds <= 16384 && cdo + cds <= fsz) {   /* (no zip comment) */
+#ifdef PICO_XL
+            /* (the Duo XL: in the Atari screen buffer, idle until a game
+             * starts - past the card's ROM paths (pico_romfs.cpp, 4 KB on),
+             * below the list's entries (36 KB on at least). Not the heap:
+             * ~7 KB was left there with HDMI and the LCD, and a 16 KB
+             * directory taken from it, or the holes it left, froze the
+             * debug build after the scan of 50 games, 2026-12-16) */
+            size_t scap;
+            uint8_t *cd = a8_screen_scratch(&scap) + XL_CD_AT;
+#else
             uint8_t *cd = (uint8_t *)malloc(cds + 22);
+#endif
             if (cd) {
                 size_t s;
                 const bool got = romfs_peek(path, (long)cdo, cd, cds, &s);
                 memcpy(cd + cds, eocd, sizeof(eocd));
                 memset(cd + cds + 16, 0, 4);
                 const bool game = got && a8z_is_game(cd, cds + 22);
+#ifndef PICO_XL
                 free(cd);
+#endif
                 list_cd_only++;
                 if (!game) return nullptr;
             }
@@ -418,6 +444,9 @@ const char *a8_menu_pick(void) {
     Serial.printf("[menu] %d games (%lu ms; %lu files seen, %lu zips by their directory, %lu read whole)\n", found,
                   (unsigned long)(millis() - t0), (unsigned long)list_files, (unsigned long)list_cd_only,
                   (unsigned long)list_zips_read);
+#ifdef PICO_XL
+    xl_dbg("[menu] %d games (%lu files), heap free %d\r\n", found, (unsigned long)list_files, rp2040.getFreeHeap());
+#endif
     const int settings_row = game_count;
     Game &settings = games[game_count++];
     settings.path[0] = 0;
