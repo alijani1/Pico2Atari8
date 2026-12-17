@@ -15,5 +15,8 @@ const char *a8_menu_auto(const char *want, int *index);
 bool a8_menu_picked_alt(void);
 /* Its name says it's a 400/800 game ("-osb", "(OS-B)", "[400-800]"). */
 bool a8_menu_picked_osb(void);
+/* Its kind in the list ("2600", "5200", "CART", "ZIP", ...): a game in a
+ * 2600 / 5200 folder is that machine's even when its file can't tell. */
+const char *a8_menu_picked_kind(void);
 
 #endif

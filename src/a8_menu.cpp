@@ -86,8 +86,30 @@ static const char *kind_of(const char *path) {
     }
     return "XEX";
 }
+/* The folder says which machine (a path with "2600" / "5200" in a folder's
+ * name - the card's Atari2600 / Atari5200): for a game its file can't tell
+ * (a cartridge, a zip; 2026-12-17: a zipped 2600 .bin was listed as an
+ * 800 one). Not a .xex or a disk. */
+static const char *folder_kind(const char *path, const char *kind) {
+    if (strcmp(kind, "ZIP") && strcmp(kind, "CART")) return kind;
+    const char *slash = strrchr(path, '/');
+    if (!slash) return kind;
+    char dir[96];
+    size_t n = (size_t)(slash - path);
+    if (n >= sizeof(dir)) n = sizeof(dir) - 1;
+    for (size_t i = 0; i < n; i++) dir[i] = (char)tolower((unsigned char)path[i]);
+    dir[n] = 0;
+#ifdef A8_VCS
+    if (strstr(dir, "2600")) return "2600";
+#endif
+    if (strstr(dir, "5200")) return "5200";
+    return kind;
+}
+
 static bool picked_alt = false, picked_osb = false;
+static char picked_kind[8] = "";
 bool a8_menu_picked_alt(void) { return picked_alt; }
+const char *a8_menu_picked_kind(void) { return picked_kind; }
 bool a8_menu_picked_osb(void) { return picked_osb; }
 #if defined(PICO_FRUITJAM) && !defined(PICO_XL)   /* (the XL PCB has no PSRAM) */
 /* (in its PSRAM: the list is only used here, never by the emulator, and the
@@ -215,14 +237,26 @@ static const char *zip_kind(const char *path) {
 #endif
     bool car = !strcasecmp(dot, ".car");
     if (!car && strcasecmp(dot, ".bin") && strcasecmp(dot, ".rom")) return "ZIP";
-    if (!car && (e.usize < 4096 || e.usize > 40 * 1024)) return "ZIP";   /* 5200 carts: 4-40 KB */
+    const bool size_5200 = e.usize >= 4096 && e.usize <= 40 * 1024;   /* 5200 carts: 4-40 KB */
+#ifdef A8_VCS
+    /* a 2600 cartridge's sizes (2-32 KB): its vectors looked at too, as a
+     * loose one's (kind_of) */
+    const bool size_2600 = !car && (e.usize == 2048 || e.usize == 4096 || e.usize == 8192 ||
+                                    e.usize == 12288 || e.usize == 16384 || e.usize == 32768);
+#else
+    const bool size_2600 = false;
+#endif
+    if (!car && !size_5200 && !size_2600) return "ZIP";
     /* dict + sector after the zip (if it's in the scratch too) */
     size_t used = zip == buf ? (zsize + 3) & ~(size_t)3 : 0;
     if (used + A8Z_DICT + A8Z_SECTOR > cap) return "ZIP";
     uint8_t head[16], tail[6];
     if (!a8z_ends(&e, buf + used, buf + used + A8Z_DICT, head, sizeof(head), tail)) return "ZIP";
     if (car) return a8_car_is_5200(head) ? "5200" : "ZIP";
-    return raw_5200(tail, e.usize) ? "5200" : "ZIP";
+#ifdef A8_VCS
+    if (size_2600 && vcs_raw_cart_is_2600(tail, (long)e.usize)) return "2600";   /* (first: as kind_of) */
+#endif
+    return size_5200 && raw_5200(tail, e.usize) ? "5200" : "ZIP";
 }
 
 /* The scan's progress on the screen (a card with many files takes a while):
@@ -266,6 +300,7 @@ static bool add_game(const char *path, const char *display, uint32_t size, void 
         Serial.printf("[menu] %-22s skipped: no Atari game inside (%lu ms)\n", path, (unsigned long)(millis() - t0));
         return true;
     }
+    kind = folder_kind(path, kind);
     /* The same game twice (the card's and the flash drive's - the card is
      * listed first): one line, the later one's path (the flash drive's,
      * which starts without a copy from the card) */
@@ -726,6 +761,7 @@ const char *a8_menu_pick(void) {
                 if (idx == drive_row) pico_drive_request();  /* reboots into drive mode */
                 picked_alt = as_800;
                 picked_osb = games[idx].osb;
+                strncpy(picked_kind, games[idx].kind, sizeof(picked_kind) - 1);
                 Serial.printf("[menu] run %s (%s)%s\n", games[idx].path, games[idx].name,
                               as_800 ? " - the other machine" : "");
                 a8_settings_save_list_tab(tab);    /* (kept for the next start) */

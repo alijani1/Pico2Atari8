@@ -347,7 +347,8 @@ void setup() {
 #ifdef A8_VCS
     /* an Atari 2600 game: .a26, or a .bin / .rom that looks like one
      * (vcs_host.cpp) - before the 5200 test, which takes unknown carts */
-    start_as_2600 = vcs_file_is_2600(game_file);
+    /* (or the list says so: a cartridge / zip in a 2600 folder, a8_menu.cpp folder_kind) */
+    start_as_2600 = vcs_file_is_2600(game_file) || !strcmp(a8_menu_picked_kind(), "2600");
     if (start_as_2600) start_as_5200 = false; else
 #endif
 #ifdef PICO_5200
@@ -355,6 +356,12 @@ void setup() {
 #else
     start_as_5200 = a8_file_is_5200(game_file, 0);
 #endif
+    {   /* (the list's kind: a cartridge / zip in a 5200 folder, a8_menu.cpp folder_kind) */
+#ifdef A8_VCS
+        if (!start_as_2600)
+#endif
+        if (!strcmp(a8_menu_picked_kind(), "5200")) start_as_5200 = true;
+    }
 
     Serial.println("[a8] starting audio");
     pico_audio_init(A8_SAMPLE_RATE);
