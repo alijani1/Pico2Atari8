@@ -1428,6 +1428,14 @@ uint8_t a8_input_menu(void) {
 
 #endif
 
+bool a8_input_menu_yellow(void) {
+    bool y = hw_low(PIN_YELLOW);
+#ifdef A8_USB_HOST
+    if ((usb_pads_buttons(0) | usb_pads_buttons(1)) & A8U_Y) y = true;
+#endif
+    return y;
+}
+
 /* ---- controller test (a8_ctltest.cpp) ---------------------------------- */
 
 void a8_input_joycon_diag(int raw[2], int centre[2], int lo[2], int hi[2], int16_t pot[2]) {

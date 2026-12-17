@@ -21,6 +21,9 @@ bool    a8_input_frame(void);
 /* The on-screen keyboard is open and no key is being typed: hold the game. */
 bool    a8_input_osk_paused(void);
 uint8_t a8_input_menu(void);
+/* Yellow (the device's, a USB pad's Y) is down: the game list's next tab.
+ * Read after a8_input_menu (which polls the USB pads). */
+bool    a8_input_menu_yellow(void);
 
 /* The on-screen keyboard's gear key was picked: open Game Settings (once). */
 bool    a8_input_take_game_settings(void);

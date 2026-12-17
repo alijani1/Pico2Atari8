@@ -305,39 +305,149 @@ static const int ROW_H = 18, LIST_Y = 30, ROWS = 10, PANEL_W = 320, FONT = 2, TE
 static const uint16_t COL_BG = TFT_BLACK, COL_TEXT = TFT_WHITE, COL_SEL_BG = 0x2A69,
                       COL_TITLE = 0xFD20, COL_HINT = TFT_DARKGREY;
 
-static void draw_frame(void) {
-    TFT_eSPI &tft = a8_tft();
+/* ---- the tabs ---------------------------------------------------------
+ * All, 800 (400/800/XL: .xex, cartridges, disks, zips of them), 5200 and
+ * 2600 - by each game's kind, not its folder. Shown as chips across the
+ * top when the list has games of two machines or more (a tab with none is
+ * left out); Yellow steps to the next. Settings and the ROM drive are at
+ * the end of every tab. The tab is kept for the next start (a8_settings,
+ * saved as a game is picked). (2026-12-16: the machines' games were all in
+ * one list.) */
+enum { TAB_ALL, TAB_800, TAB_5200, TAB_2600, TABS };
+static const char *const TAB_NAMES[TABS] = { "ALL", "800", "5200", "2600" };
 #ifdef PICO_TINY_SCREEN
-    tft.fillScreen(COL_BG);
-    tft.setTextFont(FONT);
-    tft.setTextWrap(false);
-    tft.setTextColor(COL_TITLE, COL_BG);
-    tft.setCursor(TEXT_X, 1);
-    tft.print("ATARI 8-BIT");
-    tft.drawFastHLine(0, 9, PANEL_W, COL_HINT);
-    tft.setTextColor(COL_HINT, COL_BG);
-    tft.setCursor(TEXT_X, 72);
-    tft.print(a8_settings.machine_800 ? "Red:play White:800XL" : "Red:play White:400/800");
-    return;
+static const char *const TAB_TITLES[TABS] = { "ALL GAMES", "ATARI 800", "ATARI 5200", "ATARI 2600" };
 #endif
-    tft.fillScreen(COL_BG);
-    tft.setTextFont(2);
-    tft.setTextColor(COL_TITLE, COL_BG);
-    tft.setCursor(8, 6);
-    tft.print("ATARI 8-BIT");
-    tft.drawFastHLine(0, 25, 320, COL_HINT);
-    tft.setTextColor(COL_HINT, COL_BG);
-    tft.setCursor(8, 222);
-    tft.print(a8_settings.machine_800 ? "FIRE: play   SELECT: 800XL   GREEN: settings"
-                                      : "FIRE: play   SELECT: 400/800   GREEN: settings");
+static int tab = TAB_ALL;
+static int tab_count[TABS];
+
+static int tab_of(int i) {
+    if (!strcmp(games[i].kind, "5200")) return TAB_5200;
+    if (!strcmp(games[i].kind, "2600")) return TAB_2600;
+    return TAB_800;
+}
+static void count_tabs(void) {
+    memset(tab_count, 0, sizeof(tab_count));
+    for (int i = 0; i < found; i++) tab_count[tab_of(i)]++;
+    tab_count[TAB_ALL] = found;
+}
+/* the chips are shown: games of two machines or more */
+static bool tabs_on(void) {
+    int n = 0;
+    for (int t = TAB_800; t < TABS; t++) if (tab_count[t]) n++;
+    return n >= 2;
+}
+/* The tab's rows: its games, then Settings and the ROM drive. */
+static int view_n(void) { return tab_count[tab] + 2; }
+/* The list index (games[]) of the tab's row pos. */
+static int view_at(int pos) {
+    const int n = tab_count[tab];
+    if (pos >= n) return found + (pos - n);
+    if (tab == TAB_ALL) return pos;
+    for (int i = 0; i < found; i++)
+        if (tab_of(i) == tab && pos-- == 0) return i;
+    return found;
+}
+/* The tab's row showing list index idx, or -1. */
+static int view_pos(int idx) {
+    if (idx >= found) return tab_count[tab] + (idx - found);
+    if (tab == TAB_ALL) return idx;
+    if (tab_of(idx) != tab) return -1;
+    int pos = 0;
+    for (int i = 0; i < idx; i++) if (tab_of(i) == tab) pos++;
+    return pos;
 }
 
-static void draw_row(int idx, int top, bool sel) {
+static void draw_tabs(void) {
     TFT_eSPI &tft = a8_tft();
-    int y = LIST_Y + (idx - top) * ROW_H;
+#ifdef PICO_TINY_SCREEN
+    tft.fillRect(0, 0, 100, 9, COL_BG);
+    tft.setTextFont(FONT);
+    tft.setTextColor(COL_TITLE, COL_BG);
+    tft.setCursor(TEXT_X, 1);
+    tft.print(tabs_on() ? TAB_TITLES[tab] : "ATARI 8-BIT");
+    return;
+#else
+    tft.fillRect(0, 0, 240, 25, COL_BG);
+    tft.setTextFont(2);
+    if (!tabs_on()) {
+        tft.setTextColor(COL_TITLE, COL_BG);
+        tft.setCursor(8, 6);
+        tft.print("ATARI 8-BIT");
+        return;
+    }
+    int x = 6;
+    for (int t = 0; t < TABS; t++) {
+        if (t != TAB_ALL && !tab_count[t]) continue;
+        const int w = tft.textWidth(TAB_NAMES[t]) + 14;
+        if (t == tab) {
+            tft.fillRoundRect(x, 4, w, 18, 5, COL_TITLE);
+            tft.setTextColor(COL_BG, COL_TITLE);
+        } else {
+            tft.drawRoundRect(x, 4, w, 18, 5, COL_HINT);
+            tft.setTextColor(COL_HINT, COL_BG);
+        }
+        tft.setCursor(x + 7, 5);
+        tft.print(TAB_NAMES[t]);
+        x += w + 5;
+    }
+#endif
+}
+
+/* The footer: what the buttons do on this row (SELECT's other machine: an
+ * 8-bit game's only - not a 5200 or 2600 one's). Redrawn when it changes. */
+static const char *hint_shown = nullptr;   /* (none: the screen was cleared) */
+static void draw_hint(int pos) {
+    const int idx = view_at(pos);
+    const bool game = idx < found, eight = game && tab_of(idx) == TAB_800;
+    const char *&shown = hint_shown;
+#ifdef PICO_TINY_SCREEN
+    const char *t = eight ? (a8_settings.machine_800 ? "Red:play White:800XL" : "Red:play White:400/800")
+                          : game ? "Red:play" : "Red:open";
+    if (t == shown) return;
+    shown = t;
+    TFT_eSPI &tft = a8_tft();
+    tft.fillRect(0, 72, PANEL_W, 8, COL_BG);
+    tft.setTextFont(FONT);
+    tft.setTextColor(COL_HINT, COL_BG);
+    tft.setCursor(TEXT_X, 72);
+    tft.print(t);
+#else
+    const char *t = eight ? (a8_settings.machine_800 ? "FIRE: play   SELECT: 800XL   GREEN: settings"
+                                                     : "FIRE: play   SELECT: 400/800   GREEN: settings")
+                  : game ? (tabs_on() ? "FIRE: play   GREEN: settings   YELLOW: tab" : "FIRE: play   GREEN: settings")
+                  : (tabs_on() ? "FIRE: open   YELLOW: tab" : "FIRE: open");
+    if (t == shown) return;
+    shown = t;
+    TFT_eSPI &tft = a8_tft();
+    tft.fillRect(0, 218, PANEL_W, 22, COL_BG);
+    tft.setTextFont(2);
+    tft.setTextColor(COL_HINT, COL_BG);
+    tft.setCursor(8, 222);
+    tft.print(t);
+#endif
+}
+static void draw_frame(void) {
+    TFT_eSPI &tft = a8_tft();
+    tft.fillScreen(COL_BG);
+    tft.setTextWrap(false);
+#ifdef PICO_TINY_SCREEN
+    tft.drawFastHLine(0, 9, PANEL_W, COL_HINT);
+#else
+    tft.drawFastHLine(0, 25, 320, COL_HINT);
+#endif
+    draw_tabs();
+    hint_shown = nullptr;                          /* (drawn with the list: draw_counter) */
+}
+
+/* (pos: the tab's row) */
+static void draw_row(int pos, int top, bool sel) {
+    TFT_eSPI &tft = a8_tft();
+    int y = LIST_Y + (pos - top) * ROW_H;
     uint16_t bg = sel ? COL_SEL_BG : COL_BG;
     tft.fillRect(0, y, PANEL_W, ROW_H, bg);
-    if (idx >= game_count) return;
+    if (pos >= view_n()) return;
+    const int idx = view_at(pos);
     tft.setTextFont(FONT);
     tft.setTextColor(COL_TEXT, bg);
     tft.setCursor(TEXT_X, y + 1);
@@ -358,23 +468,26 @@ static void draw_row(int idx, int top, bool sel) {
     }
 }
 
+/* "3 / 37" (the tab's games), and the footer for the row */
 static void draw_counter(int sel) {
     TFT_eSPI &tft = a8_tft();
     tft.setTextFont(FONT);
     tft.setTextColor(COL_HINT, COL_BG);
+    const int n = tab_count[tab];
 #ifdef PICO_TINY_SCREEN
     tft.fillRect(100, 0, 60, 9, COL_BG);
-    if (sel < found) {
+    if (sel < n) {
         char c[12];
-        snprintf(c, sizeof(c), "%d/%d", sel + 1, found);
+        snprintf(c, sizeof(c), "%d/%d", sel + 1, n);
         tft.setCursor(PANEL_W - 2 - tft.textWidth(c), 1);
         tft.print(c);
     }
-    return;
-#endif
+#else
     tft.fillRect(240, 6, 80, 16, COL_BG);
     tft.setCursor(250, 6);
-    if (sel < found) tft.printf("%d / %d", sel + 1, found);
+    if (sel < n) tft.printf("%d / %d", sel + 1, n);
+#endif
+    draw_hint(sel);
 }
 
 static void draw_list(int top, int sel) {
@@ -458,8 +571,12 @@ const char *a8_menu_pick(void) {
     drive.kind[0] = 0;
     strcpy(drive.name, "ROM Drive (USB)");
 
+    count_tabs();
+    tab = a8_settings.list_tab;                    /* the last one (a8_settings) */
+    if (tab < 0 || tab >= TABS || !tabs_on() || !tab_count[tab]) tab = TAB_ALL;
     draw_frame();
     int sel = 0, top = 0;
+    bool yellow_was = true;                        /* one still down from before: not a press */
     draw_list(top, sel);
     if (found == 0) draw_empty();
 
@@ -475,7 +592,7 @@ const char *a8_menu_pick(void) {
     uint32_t released_at = 0;
     uint8_t released_dir = 0;
     for (;;) {
-        uint8_t b = a8_input_menu() & ~(A8M_LEFT | A8M_RIGHT);   /* up / down only */
+        uint8_t b = a8_input_menu();               /* (left / right: a page up / down) */
         uint8_t pressed = b & ~prev;
         uint32_t now = millis();
         uint8_t let_go = prev & ~b & (A8M_UP | A8M_DOWN | A8M_LEFT | A8M_RIGHT);
@@ -504,10 +621,37 @@ const char *a8_menu_pick(void) {
             while (a8_input_menu() & A8M_BACK) delay(10);
             handoff_exit_to_cartreader();
         }
-        if (game_count) {
+        /* Yellow: the next tab (one with games), the same game kept if
+         * it's in that one too */
+        const bool yellow = a8_input_menu_yellow();
+        if (yellow && !yellow_was && tabs_on()) {
+            const int keep = view_at(sel);
+            do tab = (tab + 1) % TABS; while (tab != TAB_ALL && !tab_count[tab]);
+            sel = view_pos(keep);
+            if (sel < 0) sel = 0;
+            const int n = view_n();
+            top = sel - ROWS / 2;
+            if (top > n - ROWS) top = n - ROWS;
+            if (top < 0) top = 0;
+            draw_tabs();
+            draw_list(top, sel);
+        }
+        yellow_was = yellow;
+        const int view_rows = view_n();
+        if (view_rows) {
             int old_sel = sel, old_top = top;
-            if (pressed & A8M_UP)    sel = sel > 0 ? sel - 1 : game_count - 1;
-            if (pressed & A8M_DOWN)  sel = sel < game_count - 1 ? sel + 1 : 0;
+            if (pressed & A8M_UP)    sel = sel > 0 ? sel - 1 : view_rows - 1;
+            if (pressed & A8M_DOWN)  sel = sel < view_rows - 1 ? sel + 1 : 0;
+            /* left / right: a page up / down (no wrap) */
+            if (pressed & A8M_RIGHT) {
+                const int last_top = view_rows > ROWS ? view_rows - ROWS : 0;
+                top = top + ROWS < last_top ? top + ROWS : last_top;
+                sel = sel + ROWS < view_rows - 1 ? sel + ROWS : view_rows - 1;
+            }
+            if (pressed & A8M_LEFT) {
+                top = top > ROWS ? top - ROWS : 0;
+                sel = sel > ROWS ? sel - ROWS : 0;
+            }
             if (sel < top) top = sel;
             if (sel >= top + ROWS) top = sel - ROWS + 1;
             if (top != old_top) draw_list(top, sel);
@@ -516,13 +660,14 @@ const char *a8_menu_pick(void) {
                 draw_row(sel, top, true);
                 draw_counter(sel);
             }
-            if ((pressed & A8M_GREEN) && sel != settings_row && sel != drive_row) {
+            if ((pressed & A8M_GREEN) && view_at(sel) < found) {
                 /* Green: this game's Game Settings (saved now: no game runs) */
+                const int idx = view_at(sel);
                 while (a8_input_menu() & A8M_GREEN) delay(10);
-                a8_settings_set_game(games[sel].path);
-                a8_gamecfg_screen(games[sel].name, strcmp(games[sel].kind, "5200") == 0, false,
-                                  !strcmp(games[sel].kind, "DISK") || !strcmp(games[sel].kind, "ZIP"),
-                                  strcmp(games[sel].kind, "2600") == 0);
+                a8_settings_set_game(games[idx].path);
+                a8_gamecfg_screen(games[idx].name, strcmp(games[idx].kind, "5200") == 0, false,
+                                  !strcmp(games[idx].kind, "DISK") || !strcmp(games[idx].kind, "ZIP"),
+                                  strcmp(games[idx].kind, "2600") == 0);
                 a8_settings_save_game();
                 draw_frame();
                 draw_list(top, sel);
@@ -532,7 +677,8 @@ const char *a8_menu_pick(void) {
             if (pressed & (A8M_OK | A8M_ALT)) {
                 bool as_800 = (pressed & A8M_ALT) != 0;
                 while (a8_input_menu() & (A8M_OK | A8M_ALT)) delay(10);
-                if (sel == settings_row) {                  /* Settings */
+                const int idx = view_at(sel);
+                if (idx == settings_row) {                  /* Settings */
                     a8_settings_screen();
                     draw_frame();
                     draw_list(top, sel);
@@ -540,12 +686,13 @@ const char *a8_menu_pick(void) {
                     prev = 0xFF;
                     continue;
                 }
-                if (sel == drive_row) pico_drive_request();  /* reboots into drive mode */
+                if (idx == drive_row) pico_drive_request();  /* reboots into drive mode */
                 picked_alt = as_800;
-                picked_osb = games[sel].osb;
-                Serial.printf("[menu] run %s (%s)%s\n", games[sel].path, games[sel].name,
+                picked_osb = games[idx].osb;
+                Serial.printf("[menu] run %s (%s)%s\n", games[idx].path, games[idx].name,
                               as_800 ? " - the other machine" : "");
-                return games[sel].path;
+                a8_settings_save_list_tab(tab);    /* (kept for the next start) */
+                return games[idx].path;
             }
         }
         delay(10);

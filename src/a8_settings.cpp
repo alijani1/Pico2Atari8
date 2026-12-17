@@ -248,6 +248,8 @@ void a8_settings_load(void) {
         memcpy(&m, a8_flash_read(A8_SETTINGS_PHYS) + MORE_AT, sizeof(m));
         if (m.magic == MORE_MAGIC && m.check == more_check(m) && m.game_screen < A8_GAMESCRS)
             a8_settings.game_screen = m.game_screen;
+        if (m.magic == MORE_MAGIC && m.check == more_check(m) && m.spare[0])
+            a8_settings.list_tab = m.spare[0] - 1;       /* (0: none saved - All) */
     }
     Stored s;
     memcpy(&s, a8_flash_read(A8_SETTINGS_PHYS), sizeof(s));
@@ -313,6 +315,7 @@ static void save(void) {
     memset(&m, 0, sizeof(m));
     m.magic = MORE_MAGIC;
     m.game_screen = (uint8_t)a8_settings.game_screen;
+    m.spare[0] = (uint8_t)(a8_settings.list_tab + 1);  /* the game list's tab */
     m.check = more_check(m);
     memcpy(sector + MORE_AT, &m, sizeof(m));
     /* the saved records, but the current game's as it is now (at the end:
@@ -583,6 +586,12 @@ void a8_settings_next_scale(void) {
 }
 
 /* The display must be stopped: its frame buffer is the sector buffer. */
+void a8_settings_save_list_tab(int tab) {
+    if (tab == a8_settings.list_tab) return;
+    a8_settings.list_tab = tab;
+    save();
+}
+
 void a8_settings_save_game(void) {
     if (!games_dirty) return;
     save();

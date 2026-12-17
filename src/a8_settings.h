@@ -28,7 +28,11 @@ struct A8Settings {
     int  screen_mode;             /* the Fruit Jam's HDMI mode (a8_display_hdmi_mode_name) */
     int  sound_out;               /* the Fruit Jam's sound: pico_audio_set_sound_output */
     int  game_screen;             /* the Duo XL's Game screen: A8_GAMESCR_* */
+    int  list_tab;                /* the game list's tab (a8_menu.cpp: All, 800, 5200, 2600) */
 };
+/* The game list's tab, kept for the next start: saved now if it changed
+ * (the game list, as a game is picked). */
+void a8_settings_save_list_tab(int tab);
 
 /* Settings > Game screen (the Duo XL): where a game goes. Auto: HDMI only
  * when a TV answers on the HDMI port (DDC), else both; HDMI only: the LCD
