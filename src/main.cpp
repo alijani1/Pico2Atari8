@@ -420,8 +420,8 @@ static void loop_2600(void) {
                       frames / secs, (shown - last_shown) / secs, busy / 1000.0f / (frames ? frames : 1),
                       (unsigned long)emu_stack_used());
         last_shown = shown;
-#ifdef PICO_FRUITJAM
-        pico_audio_report();
+#if defined(PICO_FRUITJAM) || defined(PICO_XL)
+        pico_audio_report();       /* (the XL: its HDMI copy's ring, gaps and dry feeds - a TV drop-out) */
 #endif
         busy = frames = 0;
         last = now;

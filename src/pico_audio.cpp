@@ -12,6 +12,9 @@
 #endif
 #include "pico_audio.h"
 #include "pico_board.h"
+#ifdef PICO_XL
+#include "xl_board.h"                    /* xl_dbg: the 5 s sound line on the debug UART too */
+#endif
 
 #ifdef PICO_FRUITJAM
 /* ---- I2S + TLV320DAC3100 (Adafruit Fruit Jam) ----------------------------
@@ -488,11 +491,16 @@ extern "C" void pico_audio_report(void) {
 #else
     const char *both = "";
 #endif
-    Serial.printf("[audio] %d Hz, ring low %d of %d samples, %lu stretched, %lu under-runs, "
-                  "volume %d %%, %s%s%s\n",
-                  g_sample_rate, minq > RING_SAMPLES ? -1 : minq, RING_SAMPLES,
-                  (unsigned long)str, (unsigned long)under, g_volume_pct,
-                  output_name(g_codec.output()), both, g_amp_on ? "" : " (muted)");
+    char line[320];
+    snprintf(line, sizeof(line), "[audio] %d Hz, ring low %d of %d samples, %lu stretched, %lu under-runs, "
+             "volume %d %%, %s%s%s\n",
+             g_sample_rate, minq > RING_SAMPLES ? -1 : minq, RING_SAMPLES,
+             (unsigned long)str, (unsigned long)under, g_volume_pct,
+             output_name(g_codec.output()), both, g_amp_on ? "" : " (muted)");
+    Serial.write(line, strlen(line));
+#ifdef PICO_XL
+    xl_dbg("%s\r", line);          /* (the debug UART too: an HDMI drop-out read beside the HDMI lines) */
+#endif
 }
 
 #else   /* PWM */
