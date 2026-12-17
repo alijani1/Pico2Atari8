@@ -33,6 +33,9 @@
 #include "pico_audio.h"
 #include "pico_romfs.h"
 #include "a8_osk.h"
+#include "a8_settings.h"
+#include "md5.h"
+#include "vcs_db.h"                           /* tools/build_vcs_db.py */
 
 extern "C" {
 #include "screen.h"                          /* atari800: Screen_atari */
@@ -315,6 +318,50 @@ extern "C" int emu_ReadI2CKeyboard(void) { return 0; }
 extern "C" void emu_sndInit(void) {}                   /* (main.cpp started the sound) */
 extern "C" void emu_sndPlaySound(int chan, int volume, int freq) { (void)chan; (void)volume; (void)freq; }
 
+/* ---- the game database (src/vcs_db.h) --------------------------------------
+ * The 223 games of Stella's list that need more than two joysticks, by
+ * their MD5 (its first 8 bytes): paddles, the keypad (Star Raiders: on the
+ * right), a driving controller (played with the stick - TODO: its wheel),
+ * the paddles or ports swapped. Without it they started with joysticks:
+ * the keypad's keys went to the left port, which Star Raiders doesn't
+ * read. Read here, before vcs_Start: the ROM whole into the screen buffer
+ * (idle yet), or straight from the flash (a zip's game, a mapped file). */
+static void db_apply(const char *path) {
+    const uint8_t *rom = nullptr;
+    size_t n = 0, cap = 0;
+    uint8_t *scratch = a8_screen_scratch(&cap);
+    if (!strncmp(path, A8_UNZIP_PREFIX, strlen(A8_UNZIP_PREFIX))) rom = a8_unzipped(&n);
+    else if (!romfs_map(path, &rom, &n)) {
+        if (!romfs_read(path, scratch, cap, &n)) return;
+        rom = scratch;
+    }
+    if (!rom || n == 0 || n > 65536) return;
+    uint8_t md5[16];
+    md5_hash(rom, n, md5);
+    int lo = 0, hi = (int)(sizeof(VCS_DB) / sizeof(VCS_DB[0]));
+    while (lo < hi) {
+        const int mid = (lo + hi) / 2;
+        const int c = memcmp(VCS_DB[mid], md5, 8);
+        if (c == 0) {
+            const uint8_t *e = VCS_DB[mid];
+            int l = e[8] & 0x7F, r = e[9] & 0x7F;
+            if (l == 4) l = VCS_STICK;               /* (driving: the stick for now) */
+            if (r == 4) r = VCS_STICK;
+            vcs_ForceControllers(l, r);              /* (0: the core's own guess) */
+            vcs_ForceSwapPaddles(e[8] & 0x80);
+            vcs_ForceSwapPorts(e[9] & 0x80);
+            Serial.printf("[2600] database: controllers %d / %d%s%s\n", l, r,
+                          e[8] & 0x80 ? ", paddles swapped" : "", e[9] & 0x80 ? ", ports swapped" : "");
+#ifdef PICO_XL
+            xl_dbg("[2600] database: controllers %d / %d%s%s\r\n", l, r,
+                   e[8] & 0x80 ? ", paddles swapped" : "", e[9] & 0x80 ? ", ports swapped" : "");
+#endif
+            return;
+        }
+        if (c < 0) lo = mid + 1; else hi = mid;
+    }
+}
+
 /* ---- start / run ---------------------------------------------------------- */
 
 /* Core 0, on the emulator's stack (main.cpp): the 2600 with the game. */
@@ -328,6 +375,8 @@ void vcs_game_start(const char *path) {
     sound_acc = 0;
     vcs_Init();
     vcs_ClearOverrides();
+    db_apply(path);                            /* (in the screen buffer: cleared again) */
+    memset(Screen_atari, 0, Screen_WIDTH * Screen_HEIGHT);
     /* (the path and the sound's buffers in its RAM too: no static RAM, above) */
     const size_t len = strlen(path);
     char *file = (char *)emu_Malloc((int)len + 1);
@@ -346,6 +395,10 @@ void vcs_game_start(const char *path) {
     /* (vcs_Start sets the TV type again - a PAL game: its 228 lines from row
      * 6, not the 192 from row 24 vcs_Init's tv_on placed) */
     VBuf = emu_VideoBuffer(&vcs_stride, &vcs_rows);
+    /* a paddle game (the database, or the core's guess by its name): the
+     * Joy-Con as paddle 1, unless its Thumbstick was picked */
+    if (vcs_leftController() == VCS_PADDLE || vcs_rightController() == VCS_PADDLE)
+        a8_settings_game_default_paddle();
     stretch_lines = tv_hertz == 50 ? 228 : 192;  /* (until it's seen what the game draws) */
     a8_display_set_stretch(tv_hertz == 50 ? 6 : 24, stretch_lines);
     Serial.printf("[2600] %s: %d Hz, controllers %d / %d, core RAM %lu bytes (of the 8-bit's %u)\n",

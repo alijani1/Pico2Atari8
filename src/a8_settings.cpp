@@ -105,7 +105,11 @@ enum { CFG_PADDLE = 0x01,                         /* the Joy-Con is paddle 1 */
        CFG_DRIVE_OFF = 0x04,                      /* disk drive 1 off once loaded */
        CFG_MACH_SHIFT = 3, CFG_MACH_MASK = 0x18,  /* A8_MACH_* */
        CFG_TRAK = 0x20,                           /* the Joy-Con is a trak-ball (2026-12-13) */
-       CFG_SETTINGS = CFG_PADDLE | CFG_DRIVE_OFF | CFG_MACH_MASK | CFG_TRAK };   /* not on the defaults */
+       /* the Thumbstick picked (Game Settings, Yellow + click): kept even as
+        * Joystick, so a 2600 paddle game's database default doesn't come
+        * back over it (a8_settings_game_default_paddle; 2026-12-17) */
+       CFG_STICK_SET = 0x40,
+       CFG_SETTINGS = CFG_PADDLE | CFG_DRIVE_OFF | CFG_MACH_MASK | CFG_TRAK | CFG_STICK_SET };   /* not on the defaults */
 struct GameCfg {
     uint32_t hash;
     uint8_t flags;
@@ -481,7 +485,13 @@ bool a8_settings_game_paddle(void) { return (cur.flags & CFG_PADDLE) != 0; }
 void a8_settings_set_game_paddle(bool on) {
     if (on == a8_settings_game_paddle()) return;
     cur.flags = on ? ((cur.flags | CFG_PADDLE) & ~CFG_TRAK) : (cur.flags & ~CFG_PADDLE);
+    cur.flags |= CFG_STICK_SET;
     cur_changed();
+}
+
+void a8_settings_game_default_paddle(void) {
+    if (!cur_set || (cur.flags & CFG_STICK_SET)) return;   /* (its own choice, saved: that) */
+    cur.flags = (cur.flags | CFG_PADDLE) & ~CFG_TRAK;   /* (not cur_changed: not saved) */
 }
 
 bool a8_settings_game_trak(void) { return (cur.flags & CFG_TRAK) != 0; }
@@ -489,6 +499,7 @@ bool a8_settings_game_trak(void) { return (cur.flags & CFG_TRAK) != 0; }
 void a8_settings_set_game_trak(bool on) {
     if (on == a8_settings_game_trak()) return;
     cur.flags = on ? ((cur.flags | CFG_TRAK) & ~CFG_PADDLE) : (cur.flags & ~CFG_TRAK);
+    cur.flags |= CFG_STICK_SET;
     cur_changed();
 }
 

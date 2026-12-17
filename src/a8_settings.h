@@ -62,6 +62,9 @@ void a8_settings_set_game_paddle(bool on);     /* kept in RAM until ... */
  * one or the other, setting one clears the paddle / trak-ball */
 bool a8_settings_game_trak(void);
 void a8_settings_set_game_trak(bool on);
+/* A 2600 paddle game (its database entry): the Joy-Con as paddle 1 unless
+ * the game has its own settings saved - for this start, not saved. */
+void a8_settings_game_default_paddle(void);
 void a8_settings_save_game(void);              /* ... the game ends (if it changed) */
 
 /* Game Settings (a8_gamecfg.cpp), per game like the Joy-Con mode: what
