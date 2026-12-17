@@ -423,7 +423,7 @@ static void loop_2600(void) {
         pico_audio_amp_off();
         a8_display_stop();
         pico_audio_menu_sound(A8_SAMPLE_RATE, 0);
-        a8_gamecfg_screen(game_title(), false, true, false);
+        a8_gamecfg_screen(game_title(), false, true, false, true);
         pico_audio_menu_sound(0, 0);
         a8_display_start();
         pico_audio_amp_on();

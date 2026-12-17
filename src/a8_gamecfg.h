@@ -12,6 +12,8 @@
  * (a8_settings_save_game) once the display is stopped. */
 /* has_disk: the game is (or may be, a zip) a disk image - shows Disk
  * drive 1. */
-void a8_gamecfg_screen(const char *name, bool is5200, bool in_game, bool has_disk);
+/* is2600: a 2600 game (A8_VCS) - its buttons' choices, no Machine or Disk
+ * drive 1. */
+void a8_gamecfg_screen(const char *name, bool is5200, bool in_game, bool has_disk, bool is2600 = false);
 
 #endif

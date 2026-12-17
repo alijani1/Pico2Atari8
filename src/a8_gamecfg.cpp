@@ -22,6 +22,11 @@
  *                            game needn't be left for them (at the top;
  *                            Reset leaves them)
  *
+ * A 2600 game (A8_VCS): Volume, Sound, the buttons (Fire, RESET, SELECT,
+ * Keyboard, Next scale, stick 2, None - no keys: it has none; FIRE steps
+ * as right does), Thumbstick (Joystick / Paddle), Paddle center, Scale,
+ * Reset and Back - no Machine or Disk drive 1 (an 8-bit machine's).
+ *
  * Blue, START, SELECT, MENU and the sticks stay as they are. Opened from
  * the game list (Green on a game) or in a game (Blue, then the gear key);
  * kept per game by a8_settings.cpp. A button on its default shows its
@@ -51,6 +56,12 @@ static const uint8_t CHOICES_800[] = { A8_ACT_FIRE, A8_ACT_OPTION, A8_ACT_SELECT
                                        A8_ACT_NONE };
 static const uint8_t CHOICES_5200[] = { A8_ACT_FIRE, A8_ACT_TOP_FIRE, AKEY_5200_ASTERISK, AKEY_5200_HASH,
                                         AKEY_5200_START, AKEY_5200_PAUSE, AKEY_5200_RESET, A8_ACT_KEYBOARD,
+                                        CHOICE_SCALE
+                                        A8_ACT_J2_UP, A8_ACT_J2_DOWN, A8_ACT_J2_LEFT, A8_ACT_J2_RIGHT,
+                                        A8_ACT_NONE };
+
+/* (a 2600 game: what it has - its RESET is START's action) */
+static const uint8_t CHOICES_2600[] = { A8_ACT_FIRE, A8_ACT_START, A8_ACT_SELECT, A8_ACT_KEYBOARD,
                                         CHOICE_SCALE
                                         A8_ACT_J2_UP, A8_ACT_J2_DOWN, A8_ACT_J2_LEFT, A8_ACT_J2_RIGHT,
                                         A8_ACT_NONE };
@@ -87,7 +98,7 @@ static const uint16_t COL_BG = TFT_BLACK, COL_TEXT = TFT_WHITE, COL_SEL_BG = 0x2
                       COL_CHANGED = 0xFD20, COL_KEY = 0x39E7;
 
 static int rows[A8_GB_COUNT + 10], n_rows = 0, first_shown = 0;
-static bool g5200 = false, g_in_game = false;
+static bool g5200 = false, g2600 = false, g_in_game = false;
 static const char *g_name = "";
 
 /* ---- names --------------------------------------------------------------- */
@@ -107,7 +118,7 @@ static void action_name(uint8_t a, char *buf, size_t cap) {
     case A8_ACT_NONE:     snprintf(buf, cap, "None"); return;
     case A8_ACT_FIRE:     snprintf(buf, cap, "%s", g5200 ? "Bottom fire" : "Fire"); return;
     case A8_ACT_TOP_FIRE: snprintf(buf, cap, "Top fire"); return;
-    case A8_ACT_START:    snprintf(buf, cap, "START"); return;
+    case A8_ACT_START:    snprintf(buf, cap, "%s", g2600 ? "RESET" : "START"); return;
     case A8_ACT_SELECT:   snprintf(buf, cap, "SELECT"); return;
     case A8_ACT_OPTION:   snprintf(buf, cap, "OPTION"); return;
     case A8_ACT_KEYBOARD: snprintf(buf, cap, "Keyboard"); return;
@@ -142,7 +153,8 @@ static void value_text(int row, char *buf, size_t cap, bool *changed) {
         snprintf(buf, cap, "%s", a8_settings_sound_name(a8_settings.sound_out));
         return;
     case ROW_STICK:
-        snprintf(buf, cap, "%s", a8_settings_game_paddle() ? "Paddle" : a8_settings_game_trak() ? "Trak-ball" : "Joystick");
+        snprintf(buf, cap, "%s", a8_settings_game_paddle() ? "Paddle"
+                                 : a8_settings_game_trak() && !g2600 ? "Trak-ball" : "Joystick");
         *changed = a8_settings_game_paddle() || a8_settings_game_trak();
         return;
     case ROW_PADDLE_OFS: {
@@ -374,8 +386,8 @@ static int pick_key(int slot, uint8_t current) {
 
 /* left / right on a button row: the next / previous common choice */
 static void step_choice(int slot, int dir) {
-    const uint8_t *c = g5200 ? CHOICES_5200 : CHOICES_800;
-    const int n = g5200 ? (int)sizeof(CHOICES_5200) : (int)sizeof(CHOICES_800);
+    const uint8_t *c = g2600 ? CHOICES_2600 : g5200 ? CHOICES_5200 : CHOICES_800;
+    const int n = g2600 ? (int)sizeof(CHOICES_2600) : g5200 ? (int)sizeof(CHOICES_5200) : (int)sizeof(CHOICES_800);
     uint8_t now = a8_settings_game_action(slot, g5200);
     int at = -1;
     for (int i = 0; i < n; i++) if (c[i] == now) at = i;
@@ -383,7 +395,9 @@ static void step_choice(int slot, int dir) {
     a8_settings_set_game_action(slot, g5200, c[next]);
 }
 
-void a8_gamecfg_screen(const char *name, bool is5200, bool in_game, bool has_disk) {
+void a8_gamecfg_screen(const char *name, bool is5200, bool in_game, bool has_disk, bool is2600) {
+    g2600 = is2600;
+    if (is2600) { is5200 = false; has_disk = false; }
     g5200 = is5200;
     g_in_game = in_game;
     g_name = name ? name : "";
@@ -395,7 +409,7 @@ void a8_gamecfg_screen(const char *name, bool is5200, bool in_game, bool has_dis
     for (int s : SLOT_ORDER) if (a8_input_has_slot(s)) rows[n_rows++] = s;
     if (!is5200 && a8_input_has_joycon()) { rows[n_rows++] = ROW_STICK; rows[n_rows++] = ROW_PADDLE_OFS; }
     if (is5200) rows[n_rows++] = ROW_PADDLE_OFS;          /* "Horizontal center" */
-    if (!is5200) rows[n_rows++] = ROW_MACHINE;
+    if (!is5200 && !is2600) rows[n_rows++] = ROW_MACHINE;
     rows[n_rows++] = ROW_SCALE;                           /* (Scale modes: both panels now) */
     if (!is5200 && has_disk) rows[n_rows++] = ROW_DRIVE;
     rows[n_rows++] = ROW_RESET;
@@ -421,8 +435,9 @@ void a8_gamecfg_screen(const char *name, bool is5200, bool in_game, bool has_dis
         const int row = rows[sel];
         int dir = (p & A8M_LEFT) ? -1 : (p & A8M_RIGHT) ? 1 : 0;
         if (row < A8_GB_COUNT) {
+            if (g2600 && (p & A8M_OK)) dir = 1;              /* (no keys to pick: FIRE steps) */
             if (dir) { step_choice(row, dir); draw_row(sel, true); }
-            if (p & A8M_OK) {
+            if ((p & A8M_OK) && !g2600) {
                 int k = pick_key(row, a8_settings_game_action(row, g5200));
                 if (k >= 0) a8_settings_set_game_action(row, g5200, (uint8_t)k);
                 draw_screen(sel);
@@ -438,7 +453,9 @@ void a8_gamecfg_screen(const char *name, bool is5200, bool in_game, bool has_dis
         } else if (row == ROW_STICK && (dir || (p & A8M_OK))) {
             /* Joystick, Paddle, Trak-ball (left: the other way) */
             int m = a8_settings_game_paddle() ? 1 : a8_settings_game_trak() ? 2 : 0;
-            m = (m + (dir < 0 ? 2 : 1)) % 3;
+            const int modes = g2600 ? 2 : 3;                 /* (the 2600: no trak-ball) */
+            if (m >= modes) m = 0;
+            m = (m + (dir < 0 ? modes - 1 : 1)) % modes;
             a8_settings_set_game_paddle(m == 1);
             a8_settings_set_game_trak(m == 2);
             draw_row(sel, true);

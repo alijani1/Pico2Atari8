@@ -521,7 +521,8 @@ const char *a8_menu_pick(void) {
                 while (a8_input_menu() & A8M_GREEN) delay(10);
                 a8_settings_set_game(games[sel].path);
                 a8_gamecfg_screen(games[sel].name, strcmp(games[sel].kind, "5200") == 0, false,
-                                  !strcmp(games[sel].kind, "DISK") || !strcmp(games[sel].kind, "ZIP"));
+                                  !strcmp(games[sel].kind, "DISK") || !strcmp(games[sel].kind, "ZIP"),
+                                  strcmp(games[sel].kind, "2600") == 0);
                 a8_settings_save_game();
                 draw_frame();
                 draw_list(top, sel);
