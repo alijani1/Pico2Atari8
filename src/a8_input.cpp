@@ -244,12 +244,15 @@ static int axis_sample(JoyAxis &a) {
     return v;
 }
 
+/* (2026-12-17: from the rest position, each side by its own travel, as
+ * axis_pot - not from the middle of the travel: the Duo XL's Joy-Con rests
+ * ~18 % off that, so once it had gone both ways a resting stick sat at the
+ * dead zone's edge and the keyboard / menus stuck on a direction.) */
 static int8_t axis_dir(const JoyAxis &a, int v, int dead_pct = 30) {
-    int centre, half;
-    axis_centre(a, &centre, &half);
-    int dead = half * dead_pct / 100;
-    if (v < centre - dead) return -1;
-    if (v > centre + dead) return 1;
+    const int lo_half = a.first - a.lo >= NOMINAL_HALF * 6 / 10 ? a.first - a.lo : NOMINAL_HALF;
+    const int hi_half = a.hi - a.first >= NOMINAL_HALF * 6 / 10 ? a.hi - a.first : NOMINAL_HALF;
+    if (v < a.first - lo_half * dead_pct / 100) return -1;
+    if (v > a.first + hi_half * dead_pct / 100) return 1;
     return 0;
 }
 
@@ -750,11 +753,12 @@ static int16_t joycon_paddle(void) {
 
 /* One Joy-Con reading: its directions, and (pot_x/pot_y given) its
  * position as 5200 pots. */
-static uint8_t joycon_read(int16_t *pot_x = nullptr, int16_t *pot_y = nullptr, int dead_x_pct = 30) {
+static uint8_t joycon_read(int16_t *pot_x = nullptr, int16_t *pot_y = nullptr, int dead_x_pct = 30,
+                           int dead_y_pct = 30) {
     int vx = axis_sample(joy_x), vy = axis_sample(joy_y);
     if (pot_x) *pot_x = axis_pot(joy_x, vx);
     if (pot_y) *pot_y = axis_pot(joy_y, vy);
-    int8_t x = axis_dir(joy_x, vx, dead_x_pct), y = axis_dir(joy_y, vy);
+    int8_t x = axis_dir(joy_x, vx, dead_x_pct), y = axis_dir(joy_y, vy, dead_y_pct);
     uint8_t d = 0;
     if (x < 0) d |= A8_LEFT;
     if (x > 0) d |= A8_RIGHT;
@@ -762,6 +766,11 @@ static uint8_t joycon_read(int16_t *pot_x = nullptr, int16_t *pot_y = nullptr, i
     if (y > 0) d |= A8_DOWN;
     return d;
 }
+
+/* The on-screen keyboard's dead zone (% of each side's travel, both
+ * ways): a cursor move wants a real push (2026-12-17: 30, as in a game,
+ * let it wander). */
+static const int OSK_JOY_DEAD = 55;
 
 static void trak_read(a8_input_t &in, uint8_t dirs) {
     int16_t px = POT_CENTRE, py = POT_CENTRE;
@@ -938,7 +947,8 @@ bool a8_input_frame(void) {
          * count only while pushed past 15 %: a dead zone in the game.) */
         in.stick[0] |= five_way();
         int16_t jx, jy;
-        nav = in.stick[0] | joycon_read(&jx, &jy);
+        nav = in.stick[0] | joycon_read(&jx, &jy, a8_osk_is_open() ? OSK_JOY_DEAD : 30,
+                                        a8_osk_is_open() ? OSK_JOY_DEAD : 30);
 #ifdef A8_USB_HOST
         const bool usb_stick = usb_pots(0, &jx, &jy);   /* pad 1's analog stick, as the Joy-Con */
         if (usb_stick) nav |= usb_stick_dirs(0);
@@ -1046,7 +1056,8 @@ bool a8_input_frame(void) {
 #if defined(PICO_QUAD) || defined(PICO_XL)
         if (paddles_present(0)) joy_paddle = false;     /* the real ones */
 #endif
-        uint8_t joy = joycon_read() | five_way();
+        uint8_t joy = joycon_read(nullptr, nullptr, a8_osk_is_open() ? OSK_JOY_DEAD : 30,
+                                  a8_osk_is_open() ? OSK_JOY_DEAD : 30) | five_way();
 #ifdef A8_USB_HOST
         joy |= usb_stick_dirs(0);                    /* pad 1's analog stick, as the Joy-Con */
 #endif
