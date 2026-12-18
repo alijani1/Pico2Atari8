@@ -30,7 +30,8 @@
  * Blue, START, SELECT, MENU and the sticks stay as they are. Opened from
  * the game list (Green on a game) or in a game (Blue, then the gear key);
  * kept per game by a8_settings.cpp. A button on its default shows its
- * value in cyan, a changed one in orange.
+ * value in cyan, a changed one in orange, one the 2600 database chose
+ * (Thumbstick: Paddle / Driving, not picked) in green.
  */
 #include <Arduino.h>
 #include <string.h>
@@ -95,7 +96,8 @@ static const int ROW_H = 16, LIST_Y = 46, SHOWN = 11, PANEL_W = 320, PANEL_H = 2
 #endif
 static const uint16_t COL_BG = TFT_BLACK, COL_TEXT = TFT_WHITE, COL_SEL_BG = 0x2A69,
                       COL_TITLE = 0xFD20, COL_HINT = TFT_DARKGREY, COL_VALUE = 0x07FF,
-                      COL_CHANGED = 0xFD20, COL_KEY = 0x39E7;
+                      COL_CHANGED = 0xFD20, COL_KEY = 0x39E7, COL_AUTO = 0x07E0;
+static bool value_auto = false;              /* (value_text: the database's choice) */
 
 static int rows[A8_GB_COUNT + 10], n_rows = 0, first_shown = 0;
 static bool g5200 = false, g2600 = false, g_in_game = false;
@@ -139,6 +141,7 @@ static void action_name(uint8_t a, char *buf, size_t cap) {
 
 static void value_text(int row, char *buf, size_t cap, bool *changed) {
     *changed = false;
+    value_auto = false;
     if (row < A8_GB_COUNT) {
         uint8_t a = a8_settings_game_action(row, g5200);
         *changed = a != a8_settings_default_action(row, g5200);
@@ -154,8 +157,10 @@ static void value_text(int row, char *buf, size_t cap, bool *changed) {
         return;
     case ROW_STICK:
         snprintf(buf, cap, "%s", a8_settings_game_paddle() ? "Paddle"
+                                 : g2600 && a8_settings_game_driving() ? "Driving"
                                  : a8_settings_game_trak() && !g2600 ? "Trak-ball" : "Joystick");
-        *changed = a8_settings_game_paddle() || a8_settings_game_trak();
+        *changed = a8_settings_game_paddle() || a8_settings_game_trak() || (g2600 && a8_settings_game_driving());
+        value_auto = *changed && a8_settings_game_stick_auto();
         return;
     case ROW_PADDLE_OFS: {
         int o = a8_settings_game_paddle_ofs();
@@ -218,7 +223,7 @@ static void draw_row(int i, bool sel) {
     bool changed;
     value_text(row, v, sizeof(v), &changed);
     if (v[0]) {
-        tft.setTextColor(sel ? COL_TEXT : changed ? COL_CHANGED : COL_VALUE, bg);
+        tft.setTextColor(sel ? (value_auto ? COL_AUTO : COL_TEXT) : value_auto ? COL_AUTO : changed ? COL_CHANGED : COL_VALUE, bg);
         tft.setCursor(PANEL_W - TEXT_X - tft.textWidth(v), y + 1);
         tft.print(v);
     }
@@ -258,7 +263,8 @@ static void draw_screen(int sel) {
     }
     tft.setTextColor(COL_HINT, COL_BG);
     tft.setCursor(8, 222);
-    tft.print("LEFT/RIGHT: change  FIRE: any key  MENU: back");   /* 303 px: fits */
+    tft.print(g2600 ? "LEFT/RIGHT or FIRE: change  MENU: back"     /* (no keys to pick) */
+                    : "LEFT/RIGHT: change  FIRE: any key  MENU: back");   /* 303 px: fits */
 #endif
 }
 
@@ -451,13 +457,14 @@ void a8_gamecfg_screen(const char *name, bool is5200, bool in_game, bool has_dis
             a8_settings_sound_step(dir ? dir : 1);
             draw_row(sel, true);
         } else if (row == ROW_STICK && (dir || (p & A8M_OK))) {
-            /* Joystick, Paddle, Trak-ball (left: the other way) */
-            int m = a8_settings_game_paddle() ? 1 : a8_settings_game_trak() ? 2 : 0;
-            const int modes = g2600 ? 2 : 3;                 /* (the 2600: no trak-ball) */
-            if (m >= modes) m = 0;
-            m = (m + (dir < 0 ? modes - 1 : 1)) % modes;
+            /* Joystick, Paddle, Trak-ball - a 2600 game: Driving (left: the
+             * other way) */
+            int m = a8_settings_game_paddle() ? 1
+                  : (g2600 ? a8_settings_game_driving() : a8_settings_game_trak()) ? 2 : 0;
+            m = (m + (dir < 0 ? 2 : 1)) % 3;
             a8_settings_set_game_paddle(m == 1);
-            a8_settings_set_game_trak(m == 2);
+            if (g2600) a8_settings_set_game_driving(m == 2);
+            else a8_settings_set_game_trak(m == 2);
             draw_row(sel, true);
         } else if (row == ROW_PADDLE_OFS && (dir || (p & A8M_OK))) {
             /* 1 a step; held over 1.5 s, 5 (the range is 226 steps) */

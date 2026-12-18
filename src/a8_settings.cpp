@@ -109,7 +109,9 @@ enum { CFG_PADDLE = 0x01,                         /* the Joy-Con is paddle 1 */
         * Joystick, so a 2600 paddle game's database default doesn't come
         * back over it (a8_settings_game_default_paddle; 2026-12-17) */
        CFG_STICK_SET = 0x40,
-       CFG_SETTINGS = CFG_PADDLE | CFG_DRIVE_OFF | CFG_MACH_MASK | CFG_TRAK | CFG_STICK_SET };   /* not on the defaults */
+       CFG_DRIVING = 0x80,                        /* a 2600 game: the Joy-Con a driving controller */
+       CFG_STICK_MODES = CFG_PADDLE | CFG_TRAK | CFG_DRIVING,
+       CFG_SETTINGS = CFG_PADDLE | CFG_DRIVE_OFF | CFG_MACH_MASK | CFG_TRAK | CFG_STICK_SET | CFG_DRIVING };   /* not on the defaults */
 struct GameCfg {
     uint32_t hash;
     uint8_t flags;
@@ -131,6 +133,7 @@ static_assert(GAMES_AT + sizeof(StoredCfgs) <= 4096, "Game Settings fit the sect
  * merges it into the list it writes. */
 static GameCfg cur;                       /* the game being played / set up */
 static bool cur_set = false, cur_dirty = false;
+static bool cur_stick_auto = false;   /* the Thumbstick as the 2600 database said (not picked) */
 static uint32_t this_game = 0;            /* hash of the game being played */
 static bool games_dirty = false;
 
@@ -445,6 +448,7 @@ void a8_settings_set_game(const char *path) {
     this_game = h;
     int i = game_index();
     cur_set = true;
+    cur_stick_auto = false;
     cur_dirty = false;
     if (i >= 0) {
         cur = saved_cfg(i);
@@ -482,25 +486,32 @@ static void cur_changed(void) {
 
 bool a8_settings_game_paddle(void) { return (cur.flags & CFG_PADDLE) != 0; }
 
-void a8_settings_set_game_paddle(bool on) {
-    if (on == a8_settings_game_paddle()) return;
-    cur.flags = on ? ((cur.flags | CFG_PADDLE) & ~CFG_TRAK) : (cur.flags & ~CFG_PADDLE);
+/* One of the Thumbstick's modes on (the others off) / this one off: the
+ * player's pick (CFG_STICK_SET), saved. */
+static void stick_mode_set(uint8_t mode, bool on) {
+    if (on == ((cur.flags & mode) != 0)) return;
+    cur.flags = on ? (uint8_t)((cur.flags & ~CFG_STICK_MODES) | mode) : (uint8_t)(cur.flags & ~mode);
     cur.flags |= CFG_STICK_SET;
+    cur_stick_auto = false;
     cur_changed();
 }
 
-void a8_settings_game_default_paddle(void) {
+void a8_settings_set_game_paddle(bool on) { stick_mode_set(CFG_PADDLE, on); }
+
+bool a8_settings_game_driving(void) { return (cur.flags & CFG_DRIVING) != 0; }
+void a8_settings_set_game_driving(bool on) { stick_mode_set(CFG_DRIVING, on); }
+bool a8_settings_game_stick_auto(void) { return cur_stick_auto; }
+
+void a8_settings_game_default_stick(bool driving) {
     if (!cur_set || (cur.flags & CFG_STICK_SET)) return;   /* (its own choice, saved: that) */
-    cur.flags = (cur.flags | CFG_PADDLE) & ~CFG_TRAK;   /* (not cur_changed: not saved) */
+    cur.flags = (uint8_t)((cur.flags & ~CFG_STICK_MODES) | (driving ? CFG_DRIVING : CFG_PADDLE));
+    cur_stick_auto = true;                       /* (not cur_changed: not saved) */
 }
 
 bool a8_settings_game_trak(void) { return (cur.flags & CFG_TRAK) != 0; }
 
 void a8_settings_set_game_trak(bool on) {
-    if (on == a8_settings_game_trak()) return;
-    cur.flags = on ? ((cur.flags | CFG_TRAK) & ~CFG_PADDLE) : (cur.flags & ~CFG_TRAK);
-    cur.flags |= CFG_STICK_SET;
-    cur_changed();
+    stick_mode_set(CFG_TRAK, on);
 }
 
 /* A button's mapping set for the other kind of game (a zip set up from the

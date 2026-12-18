@@ -255,12 +255,44 @@ extern "C" void emu_DrawVsync(void) {}
 
 /* ---- controls ------------------------------------------------------------- */
 
+/* A driving controller (Indy 500) from the stick: turning the wheel steps a
+ * 2-bit Gray code (00 01 11 10; back the other way) on the UP / DOWN lines,
+ * the game steering by which way and how fast it goes. Held left / right
+ * turns it, 3 steps a second rising to 15 over a second's hold (as
+ * PicoCartReader's 2..20 by the Joy-Con's tilt - 40 was too fast there).
+ * Only once the stick has turned it: a real driving controller on the
+ * port goes on through as it is. Called once a frame. */
+static bool db_driving[2];                   /* the database: a driving controller on the port */
+struct Drive { bool active = false; uint8_t phase = 0; int acc = 0, held = 0; };
+static Drive drive[2];
+static uint8_t drive_lines(Drive &d, uint8_t s) {
+    const int dir = (s & A8_RIGHT) ? 1 : (s & A8_LEFT) ? -1 : 0;
+    if (dir) {
+        d.active = true;
+        if (d.held < 60) d.held++;
+        d.acc += dir * (3 + d.held * 12 / 60);         /* steps a second, a frame at a time */
+        while (d.acc >= 60)  { d.phase = (d.phase + 1) & 3; d.acc -= 60; }
+        while (d.acc <= -60) { d.phase = (d.phase + 3) & 3; d.acc += 60; }
+    } else {
+        d.held = 0;
+        d.acc = 0;
+    }
+    if (!d.active) return s;
+    static const uint8_t GRAY[4] = { 0, 1, 3, 2 };
+    const uint8_t g = GRAY[d.phase];
+    return (uint8_t)((g & 1 ? A8_UP : 0) | (g & 2 ? A8_DOWN : 0));
+}
+
 /* Port 1 is the 2600's left port (P0: the core's JOY2 bits), port 2 its
  * right (P1: JOY1). A paddle's button is its port's left / right line, as
  * on the real machine: a8_input has it there already. */
 extern "C" int emu_GetPad(void) {
     int k = 0;
-    const uint8_t s0 = a8_input.stick[0], s1 = a8_input.stick[1];
+    uint8_t s0 = a8_input.stick[0], s1 = a8_input.stick[1];
+    /* (driving: Game Settings' Thumbstick on port 1 - the database's
+     * default -, the database alone on port 2) */
+    if (a8_settings_game_driving()) s0 = drive_lines(drive[0], s0);
+    if (db_driving[1]) s1 = drive_lines(drive[1], s1);
     /* The core's stick has left and right the other way round (Keyboard.c
      * keyjoy: MASK_*_RIGHT is the stick's left line - MCUME's quirk;
      * PicoCartReader swaps them too): a stick's left / right swapped here.
@@ -321,12 +353,13 @@ extern "C" void emu_sndPlaySound(int chan, int volume, int freq) { (void)chan; (
 /* ---- the game database (src/vcs_db.h) --------------------------------------
  * The 223 games of Stella's list that need more than two joysticks, by
  * their MD5 (its first 8 bytes): paddles, the keypad (Star Raiders: on the
- * right), a driving controller (played with the stick - TODO: its wheel),
- * the paddles or ports swapped. Without it they started with joysticks:
+ * right), a driving controller (Indy 500: the Joy-Con / D-pad turns it,
+ * emu_GetPad), the paddles or ports swapped. Without it they started with joysticks:
  * the keypad's keys went to the left port, which Star Raiders doesn't
  * read. Read here, before vcs_Start: the ROM whole into the screen buffer
  * (idle yet), or straight from the flash (a zip's game, a mapped file). */
 static void db_apply(const char *path) {
+    db_driving[0] = db_driving[1] = false;
     const uint8_t *rom = nullptr;
     size_t n = 0, cap = 0;
     uint8_t *scratch = a8_screen_scratch(&cap);
@@ -345,7 +378,9 @@ static void db_apply(const char *path) {
         if (c == 0) {
             const uint8_t *e = VCS_DB[mid];
             int l = e[8] & 0x7F, r = e[9] & 0x7F;
-            if (l == 4) l = VCS_STICK;               /* (driving: the stick for now) */
+            db_driving[0] = l == 4;                  /* (driving: the joystick lines, a Gray code on two) */
+            db_driving[1] = r == 4;
+            if (l == 4) l = VCS_STICK;
             if (r == 4) r = VCS_STICK;
             vcs_ForceControllers(l, r);              /* (0: the core's own guess) */
             vcs_ForceSwapPaddles(e[8] & 0x80);
@@ -397,8 +432,10 @@ void vcs_game_start(const char *path) {
     VBuf = emu_VideoBuffer(&vcs_stride, &vcs_rows);
     /* a paddle game (the database, or the core's guess by its name): the
      * Joy-Con as paddle 1, unless its Thumbstick was picked */
-    if (vcs_leftController() == VCS_PADDLE || vcs_rightController() == VCS_PADDLE)
-        a8_settings_game_default_paddle();
+    if (db_driving[0]) a8_settings_game_default_stick(true);
+    else if (vcs_leftController() == VCS_PADDLE || vcs_rightController() == VCS_PADDLE)
+        a8_settings_game_default_stick(false);
+    drive[0] = drive[1] = Drive();
     stretch_lines = tv_hertz == 50 ? 228 : 192;  /* (until it's seen what the game draws) */
     a8_display_set_stretch(tv_hertz == 50 ? 6 : 24, stretch_lines);
     Serial.printf("[2600] %s: %d Hz, controllers %d / %d, core RAM %lu bytes (of the 8-bit's %u)\n",

@@ -1021,8 +1021,15 @@ bool a8_input_frame(void) {
         static bool combo = false;
         bool yellow = low(PIN_YELLOW), click = low(PIN_CLICK);
         if (yellow && click && !combo) {
-            /* (Joystick, Paddle, Trak-ball in turn, since 2026-12-13) */
-            if (a8_settings_game_paddle()) {
+            /* (Joystick, Paddle, Trak-ball in turn, since 2026-12-13; a
+             * 2600 game: Driving for Trak-ball) */
+            if (vcs_running() && a8_settings_game_paddle()) {
+                a8_settings_set_game_driving(true);
+                a8_display_toast("DRIVING");
+            } else if (vcs_running() && a8_settings_game_driving()) {
+                a8_settings_set_game_driving(false);
+                a8_display_toast("JOYSTICK");
+            } else if (a8_settings_game_paddle()) {
                 a8_settings_set_game_trak(true);
                 a8_display_toast("TRAK-BALL");
             } else if (a8_settings_game_trak()) {

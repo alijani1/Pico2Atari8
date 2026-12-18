@@ -62,9 +62,16 @@ void a8_settings_set_game_paddle(bool on);     /* kept in RAM until ... */
  * one or the other, setting one clears the paddle / trak-ball */
 bool a8_settings_game_trak(void);
 void a8_settings_set_game_trak(bool on);
-/* A 2600 paddle game (its database entry): the Joy-Con as paddle 1 unless
- * the game has its own settings saved - for this start, not saved. */
-void a8_settings_game_default_paddle(void);
+/* A 2600 game: the Joy-Con as a driving controller (Indy 500) - the
+ * Thumbstick's third mode for it (Trak-ball's for an 8-bit game). */
+bool a8_settings_game_driving(void);
+void a8_settings_set_game_driving(bool on);
+/* A 2600 paddle / driving game (its database entry, or the core's guess):
+ * the Joy-Con as that unless the Thumbstick was picked for the game - for
+ * this start, not saved; a8_settings_game_stick_auto() true until it's
+ * picked (Game Settings shows it in green). */
+void a8_settings_game_default_stick(bool driving);
+bool a8_settings_game_stick_auto(void);
 void a8_settings_save_game(void);              /* ... the game ends (if it changed) */
 
 /* Game Settings (a8_gamecfg.cpp), per game like the Joy-Con mode: what
