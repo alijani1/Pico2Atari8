@@ -387,17 +387,8 @@ static void count_tabs(void);
  * the tab kept if it still has games. (After Settings / Game Settings:
  * 2026-12-17, the FAV tab was gone after Settings.) */
 static void refresh_favs(void) {
-#ifdef PICO_XL
-    int before = 0, after = 0;
-    for (int i = 0; i < found; i++) before += games[i].fav;
-#endif
     for (int i = 0; i < found; i++) games[i].fav = a8_settings_path_fav(games[i].path);
     count_tabs();
-#ifdef PICO_XL
-    for (int i = 0; i < found; i++) after += games[i].fav;
-    xl_dbg("[menu] favourites: %d in the list, %d saved\r\n", before, after);   /* TODO: remove (the bench) */
-    Serial.printf("[menu] favourites: %d in the list, %d saved\n", before, after);
-#endif
 }
 static void count_tabs(void) {
     memset(tab_count, 0, sizeof(tab_count));

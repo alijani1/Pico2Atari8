@@ -346,16 +346,6 @@ static void save(void) {
     g->magic = CFG_MAGIC;
     g->count = (uint32_t)n;
     g->check = cfgs_check(CFG_MAGIC, g->cfg, n * sizeof(GameCfg), g->count);
-    {   /* TODO: remove - the bench: the FAV tab gone after Settings (2026-12-17) */
-        int favs = 0;
-        for (int i = 0; i < n; i++) favs += (g->cfg[i].spare & CFG2_FAV) != 0;
-        Serial.printf("[settings] saved: %d game records, %d favourites (this game %08lx: %s%s)\n", n, favs,
-                      (unsigned long)cur.hash, cur_set ? (cur_dirty ? "changed" : "as saved") : "none",
-                      add ? ", written" : "");
-#ifdef PICO_XL
-        xl_dbg("[settings] saved: %d game records, %d favourites\r\n", n, favs);
-#endif
-    }
     cur_dirty = false;
     games_dirty = false;                     /* (all of it is in this write) */
     pico_audio_suspend();                    /* its DMA can't ride out a flash write */
