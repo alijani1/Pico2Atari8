@@ -100,7 +100,13 @@ static const uint16_t COL_BG = TFT_BLACK, COL_TEXT = TFT_WHITE, COL_SEL_BG = 0x2
                       COL_CHANGED = 0xFD20, COL_KEY = 0x39E7, COL_AUTO = 0x07E0;
 static bool value_auto = false;              /* (value_text: the database's choice) */
 
-static int rows[A8_GB_COUNT + 10], n_rows = 0, first_shown = 0;
+/* (the buttons, then at most Volume, Sound, Thumbstick, Paddle center,
+ * Machine, Scale, Disk drive 1, Favorite, Reset, Delete file, Back: 11 -
+ * 2026-12-17: it was + 10, and Favorite + Delete file overran it into the
+ * game list's count, which then read 26 - ROW_BACK) */
+static const int MAX_ROWS = A8_GB_COUNT + 11;
+static int rows[MAX_ROWS], n_rows = 0, first_shown = 0;
+static void add_row(int r) { if (n_rows < MAX_ROWS) rows[n_rows++] = r; }
 static bool g5200 = false, g2600 = false, g_in_game = false;
 static const char *g_name = "";
 static const char *g_path = nullptr;        /* (a8_gamecfg_file: the list's game, once) */
@@ -469,20 +475,20 @@ void a8_gamecfg_screen(const char *name, bool is5200, bool in_game, bool has_dis
     g_deleted = false;
     const bool deletable = !in_game && path && romfs_from_card(path);
     n_rows = 0;
-    rows[n_rows++] = ROW_VOLUME;                          /* (for every game: first, quick to reach) */
+    add_row(ROW_VOLUME);                          /* (for every game: first, quick to reach) */
 #ifdef PICO_FRUITJAM
-    rows[n_rows++] = ROW_SOUND;
+    add_row(ROW_SOUND);
 #endif
-    for (int s : SLOT_ORDER) if (a8_input_has_slot(s)) rows[n_rows++] = s;
-    if (!is5200 && a8_input_has_joycon()) { rows[n_rows++] = ROW_STICK; rows[n_rows++] = ROW_PADDLE_OFS; }
-    if (is5200) rows[n_rows++] = ROW_PADDLE_OFS;          /* "Horizontal center" */
-    if (!is5200 && !is2600) rows[n_rows++] = ROW_MACHINE;
-    rows[n_rows++] = ROW_SCALE;                           /* (Scale modes: both panels now) */
-    if (!is5200 && has_disk) rows[n_rows++] = ROW_DRIVE;
-    rows[n_rows++] = ROW_FAV;
-    rows[n_rows++] = ROW_RESET;
-    if (deletable) rows[n_rows++] = ROW_DELETE;
-    rows[n_rows++] = ROW_BACK;
+    for (int s : SLOT_ORDER) if (a8_input_has_slot(s)) add_row(s);
+    if (!is5200 && a8_input_has_joycon()) { add_row(ROW_STICK); add_row(ROW_PADDLE_OFS); }
+    if (is5200) add_row(ROW_PADDLE_OFS);          /* "Horizontal center" */
+    if (!is5200 && !is2600) add_row(ROW_MACHINE);
+    add_row(ROW_SCALE);                           /* (Scale modes: both panels now) */
+    if (!is5200 && has_disk) add_row(ROW_DRIVE);
+    add_row(ROW_FAV);
+    add_row(ROW_RESET);
+    if (deletable) add_row(ROW_DELETE);
+    add_row(ROW_BACK);
 
     int sel = 0;
     first_shown = 0;
