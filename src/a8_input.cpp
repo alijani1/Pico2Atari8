@@ -1428,7 +1428,18 @@ uint8_t a8_input_menu(void) {
     if ((d & A8_DOWN) || (!menu_paging && hw_low(PIN_SIDE_DOWN))) b |= A8M_DOWN;
     if (d & A8_LEFT)  b |= A8M_LEFT;
     if (d & A8_RIGHT) b |= A8M_RIGHT;
+#if defined(PICO_XL) && defined(A8_MENU_MUSIC)
+    {   /* the Joy-Con's click: the menus' next song (2026-12-17; was OK - Red,
+         * a joystick's fire, START still are) */
+        static bool click_was = true;            /* (one held from before: not a press) */
+        const bool click = hw_low(PIN_CLICK);
+        if (click && !click_was) pico_audio_menu_next_song();
+        click_was = click;
+    }
+    if (port_fire(0) || hw_low(PIN_RED) || hw_low(PIN_START) ||
+#else
     if (port_fire(0) || hw_low(PIN_RED) || hw_low(PIN_CLICK) || hw_low(PIN_START) ||
+#endif
         (PIN_RETURN != PIN_SIDE_DOWN && hw_low(PIN_RETURN))) b |= A8M_OK;    /* Duo: the 5-way's press */
     if (hw_low(PIN_MENU)) b |= A8M_BACK;
     if (hw_low(PIN_SELECT)) b |= A8M_ALT;

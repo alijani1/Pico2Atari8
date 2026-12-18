@@ -778,34 +778,126 @@ extern "C" size_t BEEP_RAM(pico_audio_push_s16)(const void *data, size_t bytes) 
  * Volume and Sound output are heard as they change. Off once a game is
  * picked (muted: the game unmutes when it runs). */
 #ifdef A8_MENU_MUSIC
-/* The menus' music: the Game Adapter's menu tune (GameAdapterRGBPico's
- * include/sounds/menu16s8.h - 16 kHz signed 8-bit mono, a 7.8 s loop, 122
- * KB of flash), through the game's own path - so Volume and Sound output
- * are heard as they change. Fed from the menus' input polling
- * (a8_input_menu, every 10 ms or so) as far as the ring has room; 16000 Hz
- * to the output's rate by linear interpolation, at half scale (background,
- * as the Adapter plays it quieter than its volume setting). */
-#include "sounds/menu16s8.h"
-static const uint32_t MUSIC_LEN = sizeof(menu16s8);
+/* The menus' music (2026-12-17: tones, not a recording). Until then the
+ * Game Adapter's menu tune (GameAdapterRGBPico's include/sounds/menu16s8.h
+ * - 16 kHz signed 8-bit mono, a 7.8 s loop, 122 KB of flash); now five
+ * songs of 7 tone voices each, 5.9 KB (src/menu_music.h, made by
+ * tools/build_menu_music.py from tools/medieval_music.bin): each voice a
+ * triangle or a 25 % pulse at its volume, a list of notes (Hz, 0 a rest)
+ * and their lengths in the song's ticks. Each song plays twice, then the
+ * next (the first one picked at random: leaving a game restarts the
+ * board). Through the game's own path, so Volume and Sound output are heard
+ * as they change; fed from the menus' input polling (a8_input_menu, every
+ * 10 ms or so) as far as the ring has room; at half scale (background, as
+ * the recording was). */
+#include "menu_music.h"
+
+static const int MUSIC_VOICES = 8;           /* (the file's 7; more are left out) */
+static const int MUSIC_PLAYS = 2;            /* each song, then the next */
+static const int MUSIC_GAP_MS = 2000;        /* silence before the next song: it changed */
+
+static inline uint16_t mm_u16(uint32_t at) { return (uint16_t)(MENU_MUSIC[at] | MENU_MUSIC[at + 1] << 8); }
+static inline uint32_t mm_u32(uint32_t at) { return mm_u16(at) | (uint32_t)mm_u16(at + 2) << 16; }
+
+struct MusicVoice {
+    uint32_t events;                         /* its first event (an offset into MENU_MUSIC) */
+    uint16_t count, at;                      /* events; the one playing */
+    uint8_t wave, vol;
+    uint32_t phase, step;                    /* the tone: 2^32 a cycle; 0: a rest */
+    uint32_t start, end;                     /* the note: its first sample, one past its last */
+    uint32_t ticks;                          /* the ticks up to the note's end */
+};
 #endif
 
 /* (The tone: the beep above, mixed in by pico_audio_push_s16.) */
 struct MenuSound {
-    uint32_t music_idx, music_frac;      /* where in menu16s8: sample, 1/65536 */
+#ifdef A8_MENU_MUSIC
+    int song, plays, voices;
+    uint32_t pos, song_end, tick_ms;         /* samples into the song; its length */
+    uint32_t gap;                            /* samples of silence left before the next song */
+    MusicVoice v[MUSIC_VOICES];
+#else
+    int unused;
+#endif
 };
 static MenuSound g_ms;
 static bool     g_menu = false, g_menu_music = false;
-static uint32_t g_menu_rate = 22050, g_music_step = 0;
+static uint32_t g_menu_rate = 22050;
+
+#ifdef A8_MENU_MUSIC
+/* The voice's note `at` (its tone and its samples), from the tick it starts on. */
+static void music_note(const MenuSound &m, MusicVoice &v) {
+    const uint32_t e = v.events + 3u * v.at;
+    const uint16_t hz = mm_u16(e);
+    const uint32_t from = v.ticks;
+    v.ticks += MENU_MUSIC[e + 2];
+    v.start = (uint32_t)((uint64_t)from * m.tick_ms * g_menu_rate / 1000);
+    v.end = (uint32_t)((uint64_t)v.ticks * m.tick_ms * g_menu_rate / 1000);   /* (from the ticks: no drift) */
+    v.step = hz ? (uint32_t)(((uint64_t)hz << 32) / g_menu_rate) : 0;
+}
+
+/* Song `song` from its start. */
+static void music_song(MenuSound &m, int song) {
+    const int n = MENU_MUSIC[5];
+    m.song = (song % n + n) % n;
+    m.pos = 0;
+    const uint32_t o = mm_u32(8 + 4u * (uint32_t)m.song);
+    m.tick_ms = mm_u16(o);
+    m.song_end = (uint32_t)((uint64_t)mm_u16(o + 2) * m.tick_ms * g_menu_rate / 1000);
+    m.voices = MENU_MUSIC[o + 4] < MUSIC_VOICES ? MENU_MUSIC[o + 4] : MUSIC_VOICES;
+    uint32_t p = o + 8;
+    for (int i = 0; i < MENU_MUSIC[o + 4]; i++) {
+        const uint16_t count = mm_u16(p + 2);
+        if (i < MUSIC_VOICES) {
+            MusicVoice &v = m.v[i];
+            v.wave = MENU_MUSIC[p];
+            v.vol = MENU_MUSIC[p + 1];
+            v.count = count;
+            v.events = p + 4;
+            v.at = 0;
+            v.ticks = 0;
+            v.phase = 0;
+            if (count) music_note(m, v);
+            else { v.step = 0; v.start = 0; v.end = UINT32_MAX; }
+        }
+        p += 4 + 3u * count;
+    }
+}
+#endif
 
 /* One sample, and the state one sample on. */
 static int16_t menu_sample(MenuSound &m) {
     int32_t v = 0;
 #ifdef A8_MENU_MUSIC
     if (!g_menu_music) return 0;
-    int a = menu16s8[m.music_idx], b = menu16s8[m.music_idx + 1 < MUSIC_LEN ? m.music_idx + 1 : 0];
-    v = (a * 65536 + (b - a) * (int32_t)m.music_frac) >> 9;          /* 8-bit << 7: half scale */
-    m.music_frac += g_music_step;
-    if (m.music_frac >= 65536) { m.music_frac -= 65536; if (++m.music_idx >= MUSIC_LEN) m.music_idx = 0; }
+    if (m.gap) {                                             /* between songs */
+        if (--m.gap == 0) music_song(m, m.song + 1);
+        return 0;
+    }
+    const uint32_t ramp = g_menu_rate / 200;                 /* 5 ms in and out: no clicks */
+    for (int i = 0; i < m.voices; i++) {
+        MusicVoice &c = m.v[i];
+        while (m.pos >= c.end && c.at + 1 < c.count) { c.at++; music_note(m, c); }
+        if (!c.step || m.pos >= c.end) continue;
+        const uint32_t ph = c.phase;
+        c.phase += c.step;
+        int32_t w;                                           /* -8192 .. 8191 */
+        if (c.wave == 1) w = ph < 0x40000000u ? 8191 : -8192; /* 25 % pulse */
+        else {                                               /* triangle */
+            const int32_t t = (int32_t)(ph >> 18);           /* 0 .. 16383 */
+            w = t < 8192 ? t * 2 - 8192 : (16383 - t) * 2 - 8192;
+        }
+        int32_t a = c.vol;                                   /* the edges: a ramp */
+        const uint32_t in = m.pos - c.start, out = c.end - m.pos;
+        if (in < ramp) a = a * (int32_t)in / (int32_t)ramp;
+        if (out < ramp) a = a * (int32_t)out / (int32_t)ramp;
+        v += w * a;
+    }
+    v >>= 9;                                                 /* 7 voices at most ~ +-16000: half scale */
+    if (++m.pos >= m.song_end) {
+        if (++m.plays >= MUSIC_PLAYS) { m.plays = 0; m.gap = g_menu_rate * MUSIC_GAP_MS / 1000; }
+        else music_song(m, m.song);          /* (again at once) */
+    }
 #endif
     (void)m;
     return (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
@@ -819,14 +911,30 @@ extern "C" void pico_audio_menu_sound(int sample_rate, int music) {
     if (sample_rate) {
         pico_audio_init(sample_rate);
         g_menu_rate = (uint32_t)sample_rate;
-        g_music_step = (uint32_t)((16000ull << 16) / g_menu_rate);    /* < 65536: rates over 16 kHz */
         g_ms = MenuSound();
+#ifdef A8_MENU_MUSIC
+        {   /* (a song picked at random once: Game Settings in a game comes back here, music off) */
+            static int first = -1;
+            if (first < 0) first = (int)(rp2040.hwrand32() % MENU_MUSIC[5]);
+            music_song(g_ms, first);
+        }
+#endif
         g_menu = true;
         pico_audio_amp_on();
     } else if (g_menu) {
         g_menu = false;
         pico_audio_amp_off();            /* the game unmutes when it runs */
     }
+}
+
+/* The menus' next song, now (the game list: the Joy-Con's click). */
+extern "C" void pico_audio_menu_next_song(void) {
+#ifdef A8_MENU_MUSIC
+    if (!g_menu || !g_menu_music) return;
+    g_ms.plays = 0;
+    g_ms.gap = 0;
+    music_song(g_ms, g_ms.song + 1);
+#endif
 }
 
 /* A move in a menu (a8_input_menu). */

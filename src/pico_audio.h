@@ -86,6 +86,8 @@ void    pico_audio_set_tv(int tv);
  * feeds the sound. */
 void    pico_audio_menu_sound(int sample_rate, int music);
 void    pico_audio_menu_beep(void);
+/* The menus' music: the next song at once (A8_MENU_MUSIC; else nothing). */
+void    pico_audio_menu_next_song(void);
 void    pico_audio_menu_poll(void);
 /* The beep itself, any time the sound runs: a move on the on-screen
  * keyboard in a game (mixed into the game's sound, or the paused game's
