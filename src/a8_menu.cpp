@@ -461,6 +461,8 @@ static int view_pos(int idx) {
 static const uint32_t SONG_SHOWN_MS = 3500, SONG_FADE_MS = 1000;
 #ifndef PICO_TINY_SCREEN
 static const int TABS_W = 248;                 /* the chips' width of the top bar (the counter's after) */
+static int tabs_end = TABS_W;                  /* where the chips drawn end (the counter clears from there:
+                                                * 2026-12-17, it wiped the gear chip's right edge) */
 #endif
 static bool song_on = false;
 static uint32_t song_at = 0;
@@ -483,7 +485,7 @@ static void draw_song(int level) {
     snprintf(t, sizeof(t), "%s", name);         /* (16 characters fit) */
     tft.print(t);
 #else
-    tft.fillRect(0, 0, TABS_W, 25, COL_BG);
+    tft.fillRect(0, 0, tabs_end, 25, COL_BG);
     tft.fillCircle(11, 17, 3, c);               /* a note */
     tft.drawFastVLine(14, 5, 12, c);
     tft.drawLine(14, 5, 18, 8, c);
@@ -505,7 +507,7 @@ static void draw_tabs(void) {
     tft.print(TAB_TITLES[tab]);
     return;
 #else
-    tft.fillRect(0, 0, TABS_W, 25, COL_BG);
+    tft.fillRect(0, 0, tabs_end, 25, COL_BG);
     tft.setTextFont(2);
     int x = 6;
     for (int k = 0; k < TABS; k++) {
@@ -529,6 +531,7 @@ static void draw_tabs(void) {
         }
         x += w + 5;
     }
+    tabs_end = x > TABS_W ? x : TABS_W;
 #endif
 }
 
@@ -628,7 +631,7 @@ static void draw_counter(int sel) {
         tft.print(c);
     }
 #else
-    tft.fillRect(TABS_W, 6, PANEL_W - TABS_W, 16, COL_BG);
+    tft.fillRect(tabs_end, 6, PANEL_W - tabs_end, 16, COL_BG);
     if (tab != TAB_SYS && sel < n) {               /* (right-aligned: the gear's chip before it) */
         char c[16];
         snprintf(c, sizeof(c), "%d / %d", sel + 1, n);
