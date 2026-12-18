@@ -43,6 +43,7 @@ extern "C" bool romfs_peek(const char *path, long ofs, uint8_t *buf, size_t n, s
 extern "C" bool romfs_on_card(void) { return true; }
 extern "C" FILE *romfs_fopen_stream(const char *path) { (void)path; return nullptr; }
 extern "C" void romfs_cache_reset(void) {}
+extern "C" bool romfs_card_delete(const char *path) { return SD.exists(path) && SD.remove(path); }
 
 #else
 /* ── Flash ROM drive backend (read-only FAT12/FAT16 over XIP) ───────────
@@ -676,6 +677,14 @@ static bool sd_has(const char *path) {
     return sd_on && sd_find(path, p, sizeof(p));
 }
 extern "C" bool romfs_from_card(const char *path) { return sd_has(path); }
+extern "C" bool romfs_card_delete(const char *path) {
+    char p[128];
+    if (find_file(path) || !sd_on || !sd_find(path, p, sizeof(p))) return false;   /* (the flash drive's: kept) */
+    romfs_cache_reset();                       /* (its copy in the cache, if the list loaded it) */
+    const bool ok = SD.remove(p);
+    Serial.printf("[romfs] delete %s: %s%c", p, ok ? "done" : "FAILED", 10);
+    return ok;
+}
 
 #ifdef A8_SD_FLASH_MAP
 /* The Duo XL (no PSRAM): the game picked from the card is copied, as it is,
@@ -861,6 +870,7 @@ extern "C" FILE *romfs_fopen_stream(const char *path) { (void)path; return nullp
 extern "C" void romfs_cache_reset(void) {}
 extern "C" bool romfs_on_card(void) { return false; }
 extern "C" bool romfs_from_card(const char *path) { (void)path; return false; }
+extern "C" bool romfs_card_delete(const char *path) { (void)path; return false; }
 #endif
 
 /* The card (A8_SD) if there's one, and the flash drive (USB ROM drive mode

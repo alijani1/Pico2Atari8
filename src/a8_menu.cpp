@@ -38,9 +38,9 @@ static const int MAX_GAMES = 300;      /* + the Settings and ROM drive rows */
 static const int MAX_GAMES = 128;      /* + the Settings and ROM drive rows */
 #endif
 #ifdef A8_SD
-struct Game { char path[128]; char name[40]; bool osb; char kind[5]; };   /* (a card's long names) */
+struct Game { char path[128]; char name[40]; bool osb; char kind[5]; bool fav; };   /* (a card's long names) */
 #else
-struct Game { char path[48]; char name[40]; bool osb; char kind[5]; };
+struct Game { char path[48]; char name[40]; bool osb; char kind[5]; bool fav; };
 #endif
 
 /* What the file is, shown at the right of its row: two files can share a
@@ -363,10 +363,13 @@ static const uint16_t COL_BG = TFT_BLACK, COL_TEXT = TFT_WHITE, COL_SEL_BG = 0x2
  * the end of every tab. The tab is kept for the next start (a8_settings,
  * saved as a game is picked). (2026-12-16: the machines' games were all in
  * one list.) */
-enum { TAB_ALL, TAB_800, TAB_5200, TAB_2600, TABS };
-static const char *const TAB_NAMES[TABS] = { "ALL", "800", "5200", "2600" };
+/* (FAV, 2026-12-17: the favourites - Game Settings > Favorite - of every
+ * machine; last in the enum, as the saved tab counts, second on screen) */
+enum { TAB_ALL, TAB_800, TAB_5200, TAB_2600, TAB_FAV, TABS };
+static const char *const TAB_NAMES[TABS] = { "ALL", "800", "5200", "2600", "FAV" };
+static const int TAB_ORDER[TABS] = { TAB_ALL, TAB_FAV, TAB_800, TAB_5200, TAB_2600 };   /* as shown */
 #ifdef PICO_TINY_SCREEN
-static const char *const TAB_TITLES[TABS] = { "ALL GAMES", "ATARI 800", "ATARI 5200", "ATARI 2600" };
+static const char *const TAB_TITLES[TABS] = { "ALL GAMES", "ATARI 800", "ATARI 5200", "ATARI 2600", "FAVORITES" };
 #endif
 static int tab = TAB_ALL;
 static int tab_count[TABS];
@@ -376,16 +379,32 @@ static int tab_of(int i) {
     if (!strcmp(games[i].kind, "2600")) return TAB_2600;
     return TAB_800;
 }
+static bool in_tab(int i, int t) {
+    return t == TAB_ALL || (t == TAB_FAV ? games[i].fav : tab_of(i) == t);
+}
 static void count_tabs(void) {
     memset(tab_count, 0, sizeof(tab_count));
-    for (int i = 0; i < found; i++) tab_count[tab_of(i)]++;
+    for (int i = 0; i < found; i++) {
+        tab_count[tab_of(i)]++;
+        if (games[i].fav) tab_count[TAB_FAV]++;
+    }
     tab_count[TAB_ALL] = found;
 }
-/* the chips are shown: games of two machines or more */
+/* the chips are shown: games of two machines or more, or a favourite */
 static bool tabs_on(void) {
     int n = 0;
-    for (int t = TAB_800; t < TABS; t++) if (tab_count[t]) n++;
-    return n >= 2;
+    for (int t = TAB_800; t <= TAB_2600; t++) if (tab_count[t]) n++;
+    return n >= 2 || tab_count[TAB_FAV];
+}
+/* The next tab shown (dir 1) or the one before (-1) that has games. */
+static int tab_step(int t, int dir) {
+    int at = 0;
+    for (int i = 0; i < TABS; i++) if (TAB_ORDER[i] == t) at = i;
+    do {
+        at = (at + (dir > 0 ? 1 : TABS - 1)) % TABS;
+        t = TAB_ORDER[at];
+    } while (t != TAB_ALL && !tab_count[t]);
+    return t;
 }
 /* The tab's rows: its games, then Settings and the ROM drive. */
 static int view_n(void) { return tab_count[tab] + 2; }
@@ -395,16 +414,16 @@ static int view_at(int pos) {
     if (pos >= n) return found + (pos - n);
     if (tab == TAB_ALL) return pos;
     for (int i = 0; i < found; i++)
-        if (tab_of(i) == tab && pos-- == 0) return i;
+        if (in_tab(i, tab) && pos-- == 0) return i;
     return found;
 }
 /* The tab's row showing list index idx, or -1. */
 static int view_pos(int idx) {
     if (idx >= found) return tab_count[tab] + (idx - found);
     if (tab == TAB_ALL) return idx;
-    if (tab_of(idx) != tab) return -1;
+    if (!in_tab(idx, tab)) return -1;
     int pos = 0;
-    for (int i = 0; i < idx; i++) if (tab_of(i) == tab) pos++;
+    for (int i = 0; i < idx; i++) if (in_tab(i, tab)) pos++;
     return pos;
 }
 
@@ -427,7 +446,8 @@ static void draw_tabs(void) {
         return;
     }
     int x = 6;
-    for (int t = 0; t < TABS; t++) {
+    for (int k = 0; k < TABS; k++) {
+        const int t = TAB_ORDER[k];
         if (t != TAB_ALL && !tab_count[t]) continue;
         const int w = tft.textWidth(TAB_NAMES[t]) + 14;
         if (t == tab) {
@@ -502,6 +522,13 @@ static void draw_row(int pos, int top, bool sel) {
     tft.setTextColor(COL_TEXT, bg);
     tft.setCursor(TEXT_X, y + 1);
     if (idx >= found) tft.setTextColor(sel ? COL_TEXT : 0x07FF, bg);   /* Settings, drive */
+    if (idx < found && games[idx].fav) {           /* a favourite: a mark (the small panel: its name) */
+#ifdef PICO_TINY_SCREEN
+        tft.setTextColor(sel ? COL_TEXT : TFT_YELLOW, bg);
+#else
+        tft.fillCircle(TEXT_X / 2, y + ROW_H / 2, 3, TFT_YELLOW);
+#endif
+    }
 #ifdef PICO_TINY_SCREEN
     /* as much of the name as fits beside the kind (6 px a character) */
     char name[32];
@@ -610,15 +637,18 @@ const char *a8_menu_pick(void) {
 #ifdef PICO_XL
     xl_dbg("[menu] %d games (%lu files), heap free %d\r\n", found, (unsigned long)list_files, rp2040.getFreeHeap());
 #endif
-    const int settings_row = game_count;
+    for (int i = 0; i < found; i++) games[i].fav = a8_settings_path_fav(games[i].path);
+    int settings_row = game_count;
     Game &settings = games[game_count++];
     settings.path[0] = 0;
     settings.kind[0] = 0;
+    settings.fav = false;
     strcpy(settings.name, "Settings");
-    const int drive_row = game_count;
+    int drive_row = game_count;
     Game &drive = games[game_count++];
     drive.path[0] = 0;
     drive.kind[0] = 0;
+    drive.fav = false;
     strcpy(drive.name, "ROM Drive (USB)");
 
     count_tabs();
@@ -654,7 +684,14 @@ const char *a8_menu_pick(void) {
         a8_input_menu_paging(false);
         /* the stick's (Joy-Con's, D-pad's) left / right: the tab before /
          * after - a new push only, not repeated while held */
-        const uint8_t lr = raw & (A8M_LEFT | A8M_RIGHT);
+        /* (2026-12-17: the Joy-Con's only pushed well over and held a moment,
+         * not on the way up / down - tabs changed too easily) */
+        static uint32_t lr_since = 0;
+        uint8_t lr = raw & (A8M_LEFT | A8M_RIGHT);
+        if (lr && !a8_input_menu_lr_firm()) lr = 0;
+        if (!lr) lr_since = 0;
+        else if (!lr_since) lr_since = millis();
+        if (lr && millis() - lr_since < 80) lr = 0;
         uint8_t lr_new = lr & ~lr_was;
         if (lr_was & ~lr) { lr_released = lr_was & ~lr; lr_released_at = millis(); }
         if (millis() - lr_released_at < OVERSHOOT_MS)   /* (a self-centring stick's spring back) */
@@ -694,7 +731,7 @@ const char *a8_menu_pick(void) {
         const int tab_dir = (yellow && !yellow_was) || (lr_new & A8M_RIGHT) ? 1 : (lr_new & A8M_LEFT) ? -1 : 0;
         if (tab_dir && tabs_on()) {
             const int keep = view_at(sel);
-            do tab = (tab + (tab_dir > 0 ? 1 : TABS - 1)) % TABS; while (tab != TAB_ALL && !tab_count[tab]);
+            tab = tab_step(tab, tab_dir);
             sel = view_pos(keep);
             if (sel < 0) sel = 0;
             const int n = view_n();
@@ -738,10 +775,36 @@ const char *a8_menu_pick(void) {
                     const int d = vcs_db_stick(games[idx].path);
                     if (d) a8_settings_game_default_stick(d == 2);
                 }
+                a8_gamecfg_file(games[idx].path);          /* (on the card: Delete file) */
                 a8_gamecfg_screen(games[idx].name, strcmp(games[idx].kind, "5200") == 0, false,
                                   !strcmp(games[idx].kind, "DISK") || !strcmp(games[idx].kind, "ZIP"),
                                   strcmp(games[idx].kind, "2600") == 0);
+                if (a8_gamecfg_deleted()) {
+                    /* off the list: the rows after it (Settings, the drive too) up one */
+                    a8_settings_game_reset();              /* (its record: nothing left to keep) */
+                    a8_settings_set_game_fav(false);
+                    memmove(&games[idx], &games[idx + 1], (size_t)(game_count - idx - 1) * sizeof(Game));
+                    game_count--;
+                    found--;
+                    settings_row--;
+                    drive_row--;
+                } else {
+                    games[idx].fav = a8_settings_game_fav();
+                }
                 a8_settings_save_game();
+                count_tabs();
+                if (tab != TAB_ALL && !tab_count[tab]) tab = TAB_ALL;   /* (its last one gone) */
+                {   /* the same game kept in view if it's still in this tab */
+                    const int pos = idx < found ? view_pos(idx) : -1;
+                    const int n = view_n();
+                    if (pos >= 0) sel = pos;
+                    if (sel >= n) sel = n - 1;
+                    if (sel < 0) sel = 0;
+                    if (sel < top) top = sel;
+                    if (sel >= top + ROWS) top = sel - ROWS + 1;
+                    if (top > n - ROWS) top = n - ROWS;
+                    if (top < 0) top = 0;
+                }
                 draw_frame();
                 draw_list(top, sel);
                 prev = 0xFF;

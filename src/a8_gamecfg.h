@@ -15,5 +15,10 @@
 /* is2600: a 2600 game (A8_VCS) - its buttons' choices, no Machine or Disk
  * drive 1. */
 void a8_gamecfg_screen(const char *name, bool is5200, bool in_game, bool has_disk, bool is2600 = false);
+/* The game list's next Game Settings: the game's file - on the SD card, it
+ * can be deleted there (Delete file, asked first; never in a game). After
+ * the screen: deleted or not. */
+void a8_gamecfg_file(const char *path);
+bool a8_gamecfg_deleted(void);
 
 #endif

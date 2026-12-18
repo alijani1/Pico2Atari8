@@ -113,7 +113,8 @@ enum { CFG_PADDLE = 0x01,                         /* the Joy-Con is paddle 1 */
        CFG_STICK_MODES = CFG_PADDLE | CFG_TRAK | CFG_DRIVING,
        CFG_SETTINGS = CFG_PADDLE | CFG_DRIVE_OFF | CFG_MACH_MASK | CFG_TRAK | CFG_STICK_SET | CFG_DRIVING };   /* not on the defaults */
 /* GameCfg.spare's bits */
-enum { CFG2_STICK_OFF = 0x01 };                   /* Thumbstick Off: the Joy-Con / D-pad not port 1 (2026-12-17) */
+enum { CFG2_STICK_OFF = 0x01,                     /* Thumbstick Off: the Joy-Con / D-pad not port 1 (2026-12-17) */
+       CFG2_FAV = 0x02 };                         /* a favourite: the game list's FAV tab (2026-12-17) */
 struct GameCfg {
     uint32_t hash;
     uint8_t flags;
@@ -520,6 +521,24 @@ bool a8_settings_game_stick_auto(void) { return stick_default && stick_mode_now(
 int  a8_settings_game_stick_default(void) { return stick_default; }
 
 bool a8_settings_game_stick_off(void) { return (cur.spare & CFG2_STICK_OFF) != 0; }
+
+bool a8_settings_game_fav(void) { return (cur.spare & CFG2_FAV) != 0; }
+void a8_settings_set_game_fav(bool on) {
+    if (on == a8_settings_game_fav()) return;
+    cur.spare = on ? (uint8_t)(cur.spare | CFG2_FAV) : (uint8_t)(cur.spare & ~CFG2_FAV);
+    cur_changed();
+}
+bool a8_settings_path_fav(const char *path) {
+    uint32_t h = 2166136261u;                     /* (as a8_settings_set_game) */
+    for (const char *p = path; *p; p++) h = (h ^ (uint8_t)tolower((unsigned char)*p)) * 16777619u;
+    if (cur_set && h == this_game) return (cur.spare & CFG2_FAV) != 0;
+    const int n = saved_count();
+    for (int i = 0; i < n; i++) {
+        const GameCfg c = saved_cfg(i);
+        if (c.hash == h) return (c.spare & CFG2_FAV) != 0;
+    }
+    return false;
+}
 void a8_settings_set_game_stick_off(bool on) {
     if (on == a8_settings_game_stick_off()) return;
     if (on) cur.flags &= (uint8_t)~CFG_STICK_MODES;
@@ -577,7 +596,7 @@ void a8_settings_game_reset(void) {
     memset(cur.btn, A8_ACT_DEFAULT, sizeof(cur.btn));
     cur.ofs = 0;
     cur.scale = 0;
-    cur.spare = 0;                               /* (Thumbstick Off too) */
+    cur.spare &= CFG2_FAV;                       /* (Thumbstick Off too; a favourite stays one) */
     /* the 2600 database's Thumbstick back at once (a game running: its
      * start set stick_default) - from the game list, at its next start */
     if (stick_default) a8_settings_game_default_stick(stick_default == 2);

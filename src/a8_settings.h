@@ -81,6 +81,11 @@ int  a8_settings_game_stick_default(void);
  * in the game (the on-screen keyboard still moves with them) - a real
  * controller there alone. */
 bool a8_settings_game_stick_off(void);
+/* A favourite (the game list's FAV tab; Game Settings > Favorite) - the
+ * game a8_settings_set_game picked / any game's by its path. */
+bool a8_settings_game_fav(void);
+void a8_settings_set_game_fav(bool on);
+bool a8_settings_path_fav(const char *path);
 void a8_settings_set_game_stick_off(bool on);
 void a8_settings_save_game(void);              /* ... the game ends (if it changed) */
 

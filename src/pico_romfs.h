@@ -68,6 +68,9 @@ FILE *romfs_fopen_stream(const char *path);
 /* The SD card: forget the files loaded into PSRAM (romfs_map) - from the
  * game list's look at its zips - before a game loads its own. */
 void romfs_cache_reset(void);
+/* The game list's Game Settings > Delete file: the file off the SD card
+ * (true: gone). The flash drive's are kept (it is written over USB only). */
+bool romfs_card_delete(const char *path);
 /* The SD card's sectors as they are (A8_SD; USB drive mode, pico_drive.cpp):
  * open gives its size in 512-byte sectors (0: no card), then read / write
  * n sectors at lba, sync before the restart. */

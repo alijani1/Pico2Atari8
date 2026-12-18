@@ -42,6 +42,7 @@
 #include "a8_osk.h"
 #include "a8_platform.h"
 #include "pico_audio.h"
+#include "pico_romfs.h"
 
 extern "C" {
 #include "akey.h"
@@ -84,7 +85,7 @@ static const int SLOT_ORDER[A8_GB_COUNT] = { A8_GB_RED, A8_GB_GREEN, A8_GB_YELLO
 
 /* The rows: a button slot (0 .. A8_GB_COUNT - 1), or one of these. */
 enum { ROW_STICK = 20, ROW_PADDLE_OFS, ROW_MACHINE, ROW_SCALE, ROW_DRIVE, ROW_RESET, ROW_BACK,
-       ROW_VOLUME, ROW_SOUND };
+       ROW_VOLUME, ROW_SOUND, ROW_FAV, ROW_DELETE };
 
 #ifdef PICO_TINY_SCREEN
 static const int ROW_H = 10, LIST_Y = 10, SHOWN = 7, PANEL_W = 160, PANEL_H = 80, FONT = 1, TEXT_X = 2;
@@ -102,6 +103,11 @@ static bool value_auto = false;              /* (value_text: the database's choi
 static int rows[A8_GB_COUNT + 10], n_rows = 0, first_shown = 0;
 static bool g5200 = false, g2600 = false, g_in_game = false;
 static const char *g_name = "";
+static const char *g_path = nullptr;        /* (a8_gamecfg_file: the list's game, once) */
+static bool g_deleted = false;
+
+void a8_gamecfg_file(const char *path) { g_path = path; }
+bool a8_gamecfg_deleted(void) { return g_deleted; }
 
 /* ---- names --------------------------------------------------------------- */
 
@@ -182,6 +188,10 @@ static void value_text(int row, char *buf, size_t cap, bool *changed) {
         *changed = g != 0;
         return;
     }
+    case ROW_FAV:
+        snprintf(buf, cap, "%s", a8_settings_game_fav() ? "Yes" : "No");
+        *changed = a8_settings_game_fav();
+        return;
     case ROW_DRIVE:
 #ifdef PICO_TINY_SCREEN
         snprintf(buf, cap, "%s", a8_settings_game_drive_off() ? "Off at load" : "On");
@@ -205,6 +215,8 @@ static const char *row_name(int row) {
     case ROW_SCALE: return "Scale";
     case ROW_DRIVE: return "Disk drive 1";
     case ROW_RESET: return "Reset to defaults";
+    case ROW_FAV:   return "Favorite";
+    case ROW_DELETE: return "Delete file";
     default:        return "Back";
     }
 }
@@ -290,6 +302,50 @@ static uint8_t presses(Repeat &r) {
 
 static void wait_release(void) {
     for (uint32_t t0 = millis(); a8_input_menu() && millis() - t0 < 1000; ) delay(10);
+}
+
+/* Delete file: asked first, the game's name shown; true: FIRE (delete). */
+static bool ask_delete(void) {
+    TFT_eSPI &tft = a8_tft();
+    tft.fillScreen(COL_BG);
+    tft.setTextFont(FONT);
+    tft.setTextWrap(false);
+    tft.setTextColor(COL_TITLE, COL_BG);
+#ifdef PICO_TINY_SCREEN
+    tft.setCursor(TEXT_X, 0);
+    tft.print("DELETE FILE?");
+    tft.setTextColor(COL_TEXT, COL_BG);
+    tft.setCursor(TEXT_X, 20);
+    tft.print(g_name);
+    tft.setTextColor(COL_HINT, COL_BG);
+    tft.setCursor(TEXT_X, 40);
+    tft.print("Off the card for good");
+    tft.setCursor(TEXT_X, 72);
+    tft.print("Red:delete Menu:keep");
+#else
+    tft.setCursor(8, 6);
+    tft.print("DELETE FILE?");
+    tft.drawFastHLine(0, 25, PANEL_W, COL_HINT);
+    tft.setTextColor(COL_TEXT, COL_BG);
+    tft.setCursor(8, 60);
+    tft.print(g_name);
+    tft.setTextColor(COL_HINT, COL_BG);
+    tft.setCursor(8, 84);
+    tft.print(g_path);                      /* (clipped at the panel's edge) */
+    tft.setTextColor(COL_CHANGED, COL_BG);
+    tft.setCursor(8, 120);
+    tft.print("It is deleted from the SD card for good.");
+    tft.setTextColor(COL_HINT, COL_BG);
+    tft.setCursor(8, 222);
+    tft.print("FIRE: delete   MENU or LEFT: keep");
+#endif
+    wait_release();
+    for (;;) {
+        const uint8_t b = a8_input_menu();
+        if (b & A8M_OK) { wait_release(); return true; }
+        if (b & (A8M_BACK | A8M_LEFT)) { wait_release(); return false; }
+        delay(10);
+    }
 }
 
 /* ---- the key picker ------------------------------------------------------ */
@@ -408,6 +464,10 @@ void a8_gamecfg_screen(const char *name, bool is5200, bool in_game, bool has_dis
     g5200 = is5200;
     g_in_game = in_game;
     g_name = name ? name : "";
+    const char *path = g_path;
+    g_path = nullptr;
+    g_deleted = false;
+    const bool deletable = !in_game && path && romfs_from_card(path);
     n_rows = 0;
     rows[n_rows++] = ROW_VOLUME;                          /* (for every game: first, quick to reach) */
 #ifdef PICO_FRUITJAM
@@ -419,7 +479,9 @@ void a8_gamecfg_screen(const char *name, bool is5200, bool in_game, bool has_dis
     if (!is5200 && !is2600) rows[n_rows++] = ROW_MACHINE;
     rows[n_rows++] = ROW_SCALE;                           /* (Scale modes: both panels now) */
     if (!is5200 && has_disk) rows[n_rows++] = ROW_DRIVE;
+    rows[n_rows++] = ROW_FAV;
     rows[n_rows++] = ROW_RESET;
+    if (deletable) rows[n_rows++] = ROW_DELETE;
     rows[n_rows++] = ROW_BACK;
 
     int sel = 0;
@@ -489,6 +551,17 @@ void a8_gamecfg_screen(const char *name, bool is5200, bool in_game, bool has_dis
             /* in a game: now, too (it has loaded, or the user wouldn't ask) */
             if (g_in_game && off == (bool)a8_drive1_is_on()) a8_toggle_drive1();
             draw_row(sel, true);
+        } else if (row == ROW_FAV && (dir || (p & A8M_OK))) {
+            a8_settings_set_game_fav(!a8_settings_game_fav());
+            draw_row(sel, true);
+        } else if (row == ROW_DELETE && (p & A8M_OK)) {
+            g_path = path;                       /* (ask_delete shows it) */
+            const bool yes = ask_delete();
+            g_path = nullptr;
+            if (yes && romfs_card_delete(path)) { g_deleted = true; break; }
+            draw_screen(sel);
+            rep = Repeat();
+            continue;
         } else if (row == ROW_RESET && (p & A8M_OK)) {
             a8_settings_game_reset();
             draw_screen(sel);
