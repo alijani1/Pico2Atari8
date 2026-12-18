@@ -346,6 +346,16 @@ static void save(void) {
     g->magic = CFG_MAGIC;
     g->count = (uint32_t)n;
     g->check = cfgs_check(CFG_MAGIC, g->cfg, n * sizeof(GameCfg), g->count);
+    {   /* TODO: remove - the bench: the FAV tab gone after Settings (2026-12-17) */
+        int favs = 0;
+        for (int i = 0; i < n; i++) favs += (g->cfg[i].spare & CFG2_FAV) != 0;
+        Serial.printf("[settings] saved: %d game records, %d favourites (this game %08lx: %s%s)\n", n, favs,
+                      (unsigned long)cur.hash, cur_set ? (cur_dirty ? "changed" : "as saved") : "none",
+                      add ? ", written" : "");
+#ifdef PICO_XL
+        xl_dbg("[settings] saved: %d game records, %d favourites\r\n", n, favs);
+#endif
+    }
     cur_dirty = false;
     games_dirty = false;                     /* (all of it is in this write) */
     pico_audio_suspend();                    /* its DMA can't ride out a flash write */
@@ -532,11 +542,10 @@ bool a8_settings_path_fav(const char *path) {
     uint32_t h = 2166136261u;                     /* (as a8_settings_set_game) */
     for (const char *p = path; *p; p++) h = (h ^ (uint8_t)tolower((unsigned char)*p)) * 16777619u;
     if (cur_set && h == this_game) return (cur.spare & CFG2_FAV) != 0;
-    const int n = saved_count();
-    for (int i = 0; i < n; i++) {
-        const GameCfg c = saved_cfg(i);
-        if (c.hash == h) return (c.spare & CFG2_FAV) != 0;
-    }
+    const StoredCfgs *c = flash_cfgs();          /* (once: it checks the whole record) */
+    if (!c) return false;
+    for (uint32_t i = 0; i < c->count; i++)
+        if (c->cfg[i].hash == h) return (c->cfg[i].spare & CFG2_FAV) != 0;
     return false;
 }
 void a8_settings_set_game_stick_off(bool on) {

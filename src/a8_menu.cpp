@@ -396,6 +396,7 @@ static void refresh_favs(void) {
 #ifdef PICO_XL
     for (int i = 0; i < found; i++) after += games[i].fav;
     xl_dbg("[menu] favourites: %d in the list, %d saved\r\n", before, after);   /* TODO: remove (the bench) */
+    Serial.printf("[menu] favourites: %d in the list, %d saved\n", before, after);
 #endif
 }
 static void count_tabs(void) {
