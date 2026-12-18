@@ -701,14 +701,10 @@ const char *a8_menu_pick(void) {
         a8_input_menu_paging(false);
         /* the stick's (Joy-Con's, D-pad's) left / right: the tab before /
          * after - a new push only, not repeated while held */
-        /* (2026-12-17: the Joy-Con's only pushed well over and held a moment,
-         * not on the way up / down - tabs changed too easily) */
-        static uint32_t lr_since = 0;
-        uint8_t lr = raw & (A8M_LEFT | A8M_RIGHT);
-        if (lr && !a8_input_menu_lr_firm()) lr = 0;
-        if (!lr) lr_since = 0;
-        else if (!lr_since) lr_since = millis();
-        if (lr && millis() - lr_since < 80) lr = 0;
+        /* (a slanted push is up / down alone: a8_input_menu - tabs changed on
+         * the way up / down; 2026-12-17's firmer push, 85 % held, beeped as a
+         * move without changing) */
+        const uint8_t lr = raw & (A8M_LEFT | A8M_RIGHT);
         uint8_t lr_new = lr & ~lr_was;
         if (lr_was & ~lr) { lr_released = lr_was & ~lr; lr_released_at = millis(); }
         if (millis() - lr_released_at < OVERSHOOT_MS)   /* (a self-centring stick's spring back) */

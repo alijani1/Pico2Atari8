@@ -24,9 +24,6 @@ uint8_t a8_input_menu(void);
 /* Yellow (the device's, a USB pad's Y) is down: the game list's next tab.
  * Read after a8_input_menu (which polls the USB pads). */
 bool    a8_input_menu_yellow(void);
-/* The game list: a left / right a8_input_menu gave is a firm one (a tab
- * change) - the Joy-Con pushed far over, not on the way up / down. */
-bool    a8_input_menu_lr_firm(void);
 bool    a8_input_menu_blue(void);      /* the game list: Blue (a favourite) */
 /* The game list: the side (shoulder) buttons page instead of moving a row -
  * on, a8_input_menu leaves them out and a8_input_menu_page gives them as

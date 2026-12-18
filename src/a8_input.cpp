@@ -1330,7 +1330,7 @@ bool a8_input_frame(void) {
 
 /* ---- game list ------------------------------------------------------- */
 
-static const int MENU_JOY_DEAD_X = 65;     /* % of the half-range (30 in a game) */
+static const int MENU_JOY_DEAD_X = 70;     /* % of each side's travel (30 in a game; 65 before 2026-12-17) */
 
 /* Every menu screen polls a8_input_menu: it feeds the menus' sound, and a
  * new press of a direction (a move) beeps (pico_audio.cpp: only while the
@@ -1421,7 +1421,11 @@ uint8_t a8_input_menu(void) {
     uint8_t b = 0;
     ports_poll();
     /* left / right change values in Settings: the Joy-Con needs a firm push */
-    uint8_t d = port_dirs(0, MENU_EDGE, MENU_EDGE_POS) | joycon_read(nullptr, nullptr, MENU_JOY_DEAD_X) | five_way();
+    /* (the Joy-Con pushed on a slant: up / down alone, not left / right as
+     * well - the game list changed tabs on the way up / down, 2026-12-17) */
+    uint8_t jc = joycon_read(nullptr, nullptr, MENU_JOY_DEAD_X);
+    if (jc & (A8_UP | A8_DOWN)) jc &= (uint8_t)~(A8_LEFT | A8_RIGHT);
+    uint8_t d = port_dirs(0, MENU_EDGE, MENU_EDGE_POS) | jc | five_way();
     if ((d & A8_UP)   || (!menu_paging && hw_low(PIN_SIDE_UP)))   b |= A8M_UP;
     if ((d & A8_DOWN) || (!menu_paging && hw_low(PIN_SIDE_DOWN))) b |= A8M_DOWN;
     if (d & A8_LEFT)  b |= A8M_LEFT;
@@ -1460,15 +1464,6 @@ uint8_t a8_input_menu_page(void) {
     if (u & A8U_R) b |= A8M_RIGHT;
 #endif
     return b;
-}
-
-/* The game list's tab change: the menus' left / right comes from
- * something other than the Joy-Con (the D-pad, a joystick, a pad), or the
- * Joy-Con pushed far over (85 %) and not up / down (40 %) as well. */
-bool a8_input_menu_lr_firm(void) {
-    const int vx = axis_sample(joy_x), vy = axis_sample(joy_y);
-    if (!axis_dir(joy_x, vx, MENU_JOY_DEAD_X)) return true;        /* (not the Joy-Con's) */
-    return axis_dir(joy_x, vx, 85) && !axis_dir(joy_y, vy, 40);
 }
 
 /* The game list's Blue: a favourite or not (the button only - a pad's Y
