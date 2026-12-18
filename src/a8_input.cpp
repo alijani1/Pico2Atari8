@@ -1462,6 +1462,15 @@ uint8_t a8_input_menu_page(void) {
     return b;
 }
 
+/* The game list's tab change: the menus' left / right comes from
+ * something other than the Joy-Con (the D-pad, a joystick, a pad), or the
+ * Joy-Con pushed far over (85 %) and not up / down (40 %) as well. */
+bool a8_input_menu_lr_firm(void) {
+    const int vx = axis_sample(joy_x), vy = axis_sample(joy_y);
+    if (!axis_dir(joy_x, vx, MENU_JOY_DEAD_X)) return true;        /* (not the Joy-Con's) */
+    return axis_dir(joy_x, vx, 85) && !axis_dir(joy_y, vy, 40);
+}
+
 bool a8_input_menu_yellow(void) {
     bool y = hw_low(PIN_YELLOW);
 #ifdef A8_USB_HOST
