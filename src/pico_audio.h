@@ -88,6 +88,10 @@ void    pico_audio_menu_sound(int sample_rate, int music);
 void    pico_audio_menu_beep(void);
 /* The menus' music: the next song at once (A8_MENU_MUSIC; else nothing). */
 void    pico_audio_menu_next_song(void);
+/* The menus' music: +1 each time a song is announced (it starts, or a
+ * click picked it), and that song's name - the game list shows it. */
+uint32_t pico_audio_menu_song_seq(void);
+const char *pico_audio_menu_song_name(void);
 void    pico_audio_menu_poll(void);
 /* The beep itself, any time the sound runs: a move on the on-screen
  * keyboard in a game (mixed into the game's sound, or the paused game's

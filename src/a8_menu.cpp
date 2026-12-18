@@ -25,6 +25,7 @@
 #include "a8_unzip_core.h"
 #include "a8_platform.h"
 #include "vcs_host.h"
+#include "pico_audio.h"
 #ifdef PICO_XL
 #include "xl_board.h"                    /* xl_dbg: the debug UART */
 #endif
@@ -436,7 +437,43 @@ static int view_pos(int idx) {
     return pos;
 }
 
+/* The menu music's song, in the top bar where the tabs are, as it starts
+ * (2026-12-17): shown 3.5 s, its last second fading, then the tabs again. */
+static const uint32_t SONG_SHOWN_MS = 3500, SONG_FADE_MS = 1000;
+static bool song_on = false;
+static uint32_t song_at = 0;
+static int song_level = -1;                    /* the fade's step drawn (0 full .. 8 gone) */
+static uint16_t fade_to_bg(uint16_t c, int level) {   /* (COL_BG is black) */
+    const int k = 8 - level;
+    const int r = ((c >> 11) & 31) * k / 8, g = ((c >> 5) & 63) * k / 8, b = (c & 31) * k / 8;
+    return (uint16_t)(r << 11 | g << 5 | b);
+}
+static void draw_song(int level) {
+    TFT_eSPI &tft = a8_tft();
+    const uint16_t c = fade_to_bg(COL_TITLE, level);
+    const char *name = pico_audio_menu_song_name();
+#ifdef PICO_TINY_SCREEN
+    tft.fillRect(0, 0, 100, 9, COL_BG);
+    tft.setTextFont(FONT);
+    tft.setTextColor(c, COL_BG);
+    tft.setCursor(TEXT_X, 1);
+    char t[17];
+    snprintf(t, sizeof(t), "%s", name);         /* (16 characters fit) */
+    tft.print(t);
+#else
+    tft.fillRect(0, 0, 240, 25, COL_BG);
+    tft.fillCircle(11, 17, 3, c);               /* a note */
+    tft.drawFastVLine(14, 5, 12, c);
+    tft.drawLine(14, 5, 18, 8, c);
+    tft.setTextFont(2);
+    tft.setTextColor(c, COL_BG);
+    tft.setCursor(24, 5);
+    tft.print(name);
+#endif
+}
+
 static void draw_tabs(void) {
+    if (song_on) { draw_song(song_level < 0 ? 0 : song_level); return; }
     TFT_eSPI &tft = a8_tft();
 #ifdef PICO_TINY_SCREEN
     tft.fillRect(0, 0, 100, 9, COL_BG);
@@ -683,7 +720,28 @@ const char *a8_menu_pick(void) {
     static const uint32_t OVERSHOOT_MS = 200;
     uint32_t released_at = 0;
     uint8_t released_dir = 0;
+    uint32_t song_seen = pico_audio_menu_song_seq() - 1;   /* (the one playing: shown at once) */
     for (;;) {
+        {   /* a new song of the menu music: its name, then the tabs again */
+            const uint32_t seq = pico_audio_menu_song_seq();
+            if (seq != song_seen && seq) {
+                song_seen = seq;
+                song_on = true;
+                song_at = millis();
+                song_level = 0;
+                draw_song(0);
+            } else if (song_on) {
+                const uint32_t t = millis() - song_at;
+                if (t >= SONG_SHOWN_MS) {
+                    song_on = false;
+                    song_level = -1;
+                    draw_tabs();
+                } else if (t >= SONG_SHOWN_MS - SONG_FADE_MS) {
+                    const int level = (int)((t - (SONG_SHOWN_MS - SONG_FADE_MS)) * 8 / SONG_FADE_MS);
+                    if (level != song_level) { song_level = level; draw_song(level); }
+                }
+            }
+        }
         /* up / down; the side (shoulder) buttons a page up / down - not
          * the stick's left / right */
         a8_input_menu_paging(true);
@@ -768,6 +826,7 @@ const char *a8_menu_pick(void) {
             top = sel - ROWS / 2;
             if (top > n - ROWS) top = n - ROWS;
             if (top < 0) top = 0;
+            song_on = false;                       /* (a tab picked: the tabs, not the song's name) */
             draw_tabs();
             draw_list(top, sel);
         }

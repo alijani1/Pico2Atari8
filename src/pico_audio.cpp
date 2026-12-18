@@ -795,6 +795,14 @@ extern "C" size_t BEEP_RAM(pico_audio_push_s16)(const void *data, size_t bytes) 
 static const int MUSIC_VOICES = 8;           /* (the file's 7; more are left out) */
 static const int MUSIC_PLAYS = 2;            /* each song, then the next */
 static const int MUSIC_GAP_MS = 2000;        /* silence before the next song: it changed */
+static const int MUSIC_SKIP_MS = 1500;       /* ... and after a skip (the click), its name shown */
+/* The songs' names (the game list's top bar shows each as it starts) */
+static const char *const MUSIC_NAMES[] = { "Tavern Jig", "Moonlit Keep", "Woodland Shrine",
+                                           "Eve of Battle", "Halls of the Lost" };
+static const int MUSIC_NAMED = (int)(sizeof(MUSIC_NAMES) / sizeof(MUSIC_NAMES[0]));
+static volatile uint32_t g_song_seq = 0;     /* +1 each song announced */
+static volatile int g_song_told = 0;         /* the song announced last */
+static void music_announce(int song) { g_song_told = song; g_song_seq++; }
 
 static inline uint16_t mm_u16(uint32_t at) { return (uint16_t)(MENU_MUSIC[at] | MENU_MUSIC[at + 1] << 8); }
 static inline uint32_t mm_u32(uint32_t at) { return mm_u16(at) | (uint32_t)mm_u16(at + 2) << 16; }
@@ -815,6 +823,8 @@ struct MenuSound {
     int song, plays, voices;
     uint32_t pos, song_end, tick_ms;         /* samples into the song; its length */
     uint32_t gap;                            /* samples of silence left before the next song */
+    int next;                                /* ... that song */
+    bool told;                               /* ... already announced (a skip) */
     MusicVoice v[MUSIC_VOICES];
 #else
     int unused;
@@ -871,7 +881,11 @@ static int16_t menu_sample(MenuSound &m) {
 #ifdef A8_MENU_MUSIC
     if (!g_menu_music) return 0;
     if (m.gap) {                                             /* between songs */
-        if (--m.gap == 0) music_song(m, m.song + 1);
+        if (--m.gap == 0) {
+            music_song(m, m.next);
+            if (!m.told) music_announce(m.song);
+            m.told = false;
+        }
         return 0;
     }
     const uint32_t ramp = g_menu_rate / 200;                 /* 5 ms in and out: no clicks */
@@ -895,7 +909,12 @@ static int16_t menu_sample(MenuSound &m) {
     }
     v >>= 9;                                                 /* 7 voices at most ~ +-16000: half scale */
     if (++m.pos >= m.song_end) {
-        if (++m.plays >= MUSIC_PLAYS) { m.plays = 0; m.gap = g_menu_rate * MUSIC_GAP_MS / 1000; }
+        if (++m.plays >= MUSIC_PLAYS) {
+            m.plays = 0;
+            m.next = m.song + 1;
+            m.told = false;
+            m.gap = g_menu_rate * MUSIC_GAP_MS / 1000;
+        }
         else music_song(m, m.song);          /* (again at once) */
     }
 #endif
@@ -917,6 +936,7 @@ extern "C" void pico_audio_menu_sound(int sample_rate, int music) {
             static int first = -1;
             if (first < 0) first = (int)(rp2040.hwrand32() % MENU_MUSIC[5]);
             music_song(g_ms, first);
+            if (music) music_announce(g_ms.song);
         }
 #endif
         g_menu = true;
@@ -931,9 +951,31 @@ extern "C" void pico_audio_menu_sound(int sample_rate, int music) {
 extern "C" void pico_audio_menu_next_song(void) {
 #ifdef A8_MENU_MUSIC
     if (!g_menu || !g_menu_music) return;
+    /* its name now, the song after a moment's silence (a click in the gap:
+     * the one after that) */
+    const int n = MENU_MUSIC[5];
+    g_ms.next = ((g_ms.gap ? g_ms.next : g_ms.song) + 1) % n;
     g_ms.plays = 0;
-    g_ms.gap = 0;
-    music_song(g_ms, g_ms.song + 1);
+    g_ms.told = true;
+    g_ms.gap = g_menu_rate * MUSIC_SKIP_MS / 1000;
+    music_announce(g_ms.next);
+#endif
+}
+
+extern "C" uint32_t pico_audio_menu_song_seq(void) {
+#ifdef A8_MENU_MUSIC
+    return g_song_seq;
+#else
+    return 0;
+#endif
+}
+
+extern "C" const char *pico_audio_menu_song_name(void) {
+#ifdef A8_MENU_MUSIC
+    const int s = g_song_told;
+    return s >= 0 && s < MUSIC_NAMED ? MUSIC_NAMES[s] : "Menu music";
+#else
+    return "";
 #endif
 }
 
