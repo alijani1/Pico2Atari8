@@ -85,6 +85,22 @@ bool a8_settings_game_stick_off(void);
  * game a8_settings_set_game picked / any game's by its path. */
 bool a8_settings_game_fav(void);
 void a8_settings_set_game_fav(bool on);
+
+/* Players (the Duo XL, 2026-12-18): which Atari player (0..3; -1 none)
+ * each controller is. Settings > Players holds the map for every game;
+ * a game's Game Settings > Players may change it: Swap 1-2, or the USB
+ * pads as players 3 and 4 (the 400/800 and the 5200 have four ports; the
+ * XL / XE and the 2600 two - a player past them does nothing). */
+enum { A8_SRC_PORT1, A8_SRC_PORT2, A8_SRC_BUILTIN, A8_SRC_USB1, A8_SRC_USB2, A8_SRCS };
+enum { A8_PLAYERS_DEFAULT, A8_PLAYERS_SWAP, A8_PLAYERS_USB34, A8_PLAYER_PRESETS };
+int  a8_settings_player(int src);                 /* the map for every game */
+int  a8_settings_player_default(int src);         /* ... as it comes */
+void a8_settings_set_player(int src, int player);
+int  a8_settings_player_of(int src);              /* this game's: its preset applied */
+int  a8_settings_game_players(void);              /* A8_PLAYERS_* */
+void a8_settings_set_game_players(int preset);
+const char *a8_settings_players_name(int preset);
+void a8_settings_players_screen(void);            /* Settings > Players (saves nothing: the caller) */
 bool a8_settings_path_fav(const char *path);
 void a8_settings_set_game_stick_off(bool on);
 void a8_settings_save_game(void);              /* ... the game ends (if it changed) */

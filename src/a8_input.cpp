@@ -393,6 +393,10 @@ static void serial_poll(void) {
  * boards' linker veneers. What follows maps it onto the Atari. */
 #include "usb_pads.cpp"
 static bool    usb_in_game = false;                      /* a8_input_frame: yes, a8_input_menu: no */
+/* Players (2026-12-18): USB pad 1 another player than the Joy-Con's - its
+ * own (as pad 2), not through the unit's buttons and D-pad (low, five_way)
+ * in a game */
+static bool    usb1_apart = false;
 
 #ifndef A8_USB_PIO
 #define A8_USB_PIO 2                         /* (build-time: the PIO block, DMA channel) */
@@ -543,7 +547,8 @@ static uint32_t usb_buttons(void) {
         Serial.printf("[usb] gamepads %d, keyboard %s%c", usb_pads_connected(0) + usb_pads_connected(1),
                       usb_pads_keyboard() ? "connected" : "none", 10);
     }
-    return usb_pads_buttons(0) | (usb_in_game ? 0 : usb_pads_stick_dirs(0)) | usb_kbd_buttons();
+    return (usb_in_game && usb1_apart ? 0 : usb_pads_buttons(0)) | (usb_in_game ? 0 : usb_pads_stick_dirs(0)) |
+           usb_kbd_buttons();
 }
 
 /* ---- a pad's analog stick in a game, by the range it reports ---------------
@@ -779,7 +784,7 @@ static void trak_read(a8_input_t &in, uint8_t dirs) {
     int dx = trak_speed(px), dy = trak_speed(py);
 #ifdef A8_USB_HOST
     int16_t ux, uy;
-    if (usb_pots(0, &ux, &uy)) { dx += trak_speed(ux); dy += trak_speed(uy); }   /* pad 1's analog stick */
+    if (!usb1_apart && usb_pots(0, &ux, &uy)) { dx += trak_speed(ux); dy += trak_speed(uy); }   /* pad 1's analog stick */
 #endif
     if (!dx) dx = (dirs & A8_LEFT) ? -TRAK_DIGITAL : (dirs & A8_RIGHT) ? TRAK_DIGITAL : 0;
     if (!dy) dy = (dirs & A8_UP) ? -TRAK_DIGITAL : (dirs & A8_DOWN) ? TRAK_DIGITAL : 0;
@@ -904,6 +909,28 @@ bool a8_input_frame(void) {
     a8_input_t in;
     memset(&in, 0, sizeof(in));
     for (int n = 0; n < 8; n++) in.pot[n] = A8_POT_NONE;
+    /* Players (Settings > Players, the game's preset; 2026-12-18): the
+     * player each controller is - pb the Joy-Con's (and the unit's buttons,
+     * the on-screen keyboard's), pport a DB9 port's, pu a USB pad's (-1: no
+     * one's). The defaults: port 1, the Joy-Con, pad 1 player 1; port 2,
+     * pad 2 player 2 - as before. */
+#ifdef PICO_XL
+    const int pb = a8_settings_player_of(A8_SRC_BUILTIN);
+    int pport[NUM_PORTS];
+    for (int n = 0; n < NUM_PORTS; n++) pport[n] = a8_settings_player_of(A8_SRC_PORT1 + n);
+    const int pu[2] = { a8_settings_player_of(A8_SRC_USB1), a8_settings_player_of(A8_SRC_USB2) };
+#else
+    const int pb = 0;
+    int pport[NUM_PORTS];
+    for (int n = 0; n < NUM_PORTS; n++) pport[n] = n;
+#ifdef A8_USB_HOST
+    const int pu[2] = { 0, 1 };
+#endif
+#endif
+    const int pj2 = (pb + 1) & 3;          /* joystick 2 of a twin-stick game: the next player */
+#ifdef A8_USB_HOST
+    usb1_apart = pu[0] != pb;
+#endif
     in.key = -1;
     uint8_t nav;                          /* moves the on-screen keyboard's cursor */
     bool kb_level = false, scale_level = false;   /* buttons mapped to Keyboard / Next scale */
@@ -915,8 +942,10 @@ bool a8_input_frame(void) {
         /* the Joy-Con is controller 1's analog stick; a controller's own
          * directions count while the Joy-Con rests (input.c) */
         for (int n = 0; n < NUM_PORTS; n++) {
-            in.stick[n] = port_dirs(n);
-            in.trig[n] = port_fire_a(n);
+            const int p = pport[n];
+            if (p < 0) continue;
+            in.stick[p] |= port_dirs(n);
+            if (port_fire_a(n)) in.trig[p] = 1;
             if (port_fire_b(n)) in.shift = 1;
         }
 #ifdef PICO_5200
@@ -928,14 +957,16 @@ bool a8_input_frame(void) {
 #else
         for (int n = 0; n < 2; n++) {         /* paddles as a 5200 controller */
             if (!paddles_present(n)) continue;
+            const int pl = pport[n];          /* (its player's) */
+            if (pl < 0) continue;
             for (int a = 0; a < 2; a++) {
                 int16_t p = paddles_pot(n, a);   /* 1 (right) .. 228 */
-                in.pot[2 * n + a] = p > 0 ? (int16_t)(POT_MIN + (228 - p) * (POT_MAX - POT_MIN) / 227) : A8_POT_NONE;
+                in.pot[2 * pl + a] = p > 0 ? (int16_t)(POT_MIN + (228 - p) * (POT_MAX - POT_MIN) / 227) : A8_POT_NONE;
             }
             /* their buttons are the left / right lines, not directions */
-            in.trig[n] = (in.stick[n] & A8_LEFT) != 0;
-            if (in.stick[n] & A8_RIGHT) in.shift = 1;
-            in.stick[n] = 0;
+            in.trig[pl] = (in.stick[pl] & A8_LEFT) != 0;
+            if (in.stick[pl] & A8_RIGHT) in.shift = 1;
+            in.stick[pl] = 0;
         }
 #endif
         /* the Joy-Con is controller 1's analog stick, with no dead zone (its
@@ -946,12 +977,12 @@ bool a8_input_frame(void) {
          * only to tell a push from a resting stick's wander; not a dead
          * zone: from then on every bit of its movement counts). (It used to
          * count only while pushed past 15 %: a dead zone in the game.) */
-        in.stick[0] |= five_way();
+        in.stick[pb] |= five_way();
         int16_t jx, jy;
-        nav = in.stick[0] | joycon_read(&jx, &jy, a8_osk_is_open() ? OSK_JOY_DEAD : 30,
+        nav = in.stick[pb] | joycon_read(&jx, &jy, a8_osk_is_open() ? OSK_JOY_DEAD : 30,
                                         a8_osk_is_open() ? OSK_JOY_DEAD : 30);
 #ifdef A8_USB_HOST
-        const bool usb_stick = usb_pots(0, &jx, &jy);   /* pad 1's analog stick, as the Joy-Con */
+        const bool usb_stick = !usb1_apart && usb_pots(0, &jx, &jy);   /* pad 1's analog stick, as the Joy-Con */
         if (usb_stick) nav |= usb_stick_dirs(0);
 #else
         const bool usb_stick = false;
@@ -963,15 +994,15 @@ bool a8_input_frame(void) {
          * Joy-Con elsewhere, joycon_paddle.) */
         static const int TAKEOVER = 30;
         bool pushed = jx < 114 - TAKEOVER || jx > 114 + TAKEOVER || jy < 114 - TAKEOVER || jy > 114 + TAKEOVER;
-        bool c1_rests = (in.pot[0] == A8_POT_NONE || in.pot[0] == 114) &&
-                        (in.pot[1] == A8_POT_NONE || in.pot[1] == 114);
-        bool other_steers = !c1_rests || (in.stick[0] & (A8_UP | A8_DOWN | A8_LEFT | A8_RIGHT));
+        bool c1_rests = (in.pot[2 * pb] == A8_POT_NONE || in.pot[2 * pb] == 114) &&
+                        (in.pot[2 * pb + 1] == A8_POT_NONE || in.pot[2 * pb + 1] == 114);
+        bool other_steers = !c1_rests || (in.stick[pb] & (A8_UP | A8_DOWN | A8_LEFT | A8_RIGHT));
         static bool joy_steers = true;
         if (pushed) joy_steers = true;
         else if (other_steers) joy_steers = false;
         if (joy_steers && (PIN_JOY_X >= 0 || usb_stick)) {
-            in.pot[0] = jx;
-            in.pot[1] = jy;
+            in.pot[2 * pb] = jx;
+            in.pot[2 * pb + 1] = jy;
         }
         /* A digital direction (a USB pad's D-pad - PIN_5WAY -, a joystick on
          * port 1) while the analog stick rests: the stick's pots at its edges
@@ -981,10 +1012,10 @@ bool a8_input_frame(void) {
          * a 5200 controller seen on the DB9 ports: the D-pad did nothing in
          * 5200 games on the Duo XL (2026-12-13; the Joy-Con, an analog
          * stick, worked). */
-        if (!joy_steers && (in.stick[0] & (A8_UP | A8_DOWN | A8_LEFT | A8_RIGHT))) {
-            const uint8_t d = in.stick[0];
-            in.pot[0] = (d & A8_LEFT) ? POT_MIN : (d & A8_RIGHT) ? POT_MAX : POT_CENTRE;
-            in.pot[1] = (d & A8_UP) ? POT_MIN : (d & A8_DOWN) ? POT_MAX : POT_CENTRE;
+        if (!joy_steers && (in.stick[pb] & (A8_UP | A8_DOWN | A8_LEFT | A8_RIGHT))) {
+            const uint8_t d = in.stick[pb];
+            in.pot[2 * pb] = (d & A8_LEFT) ? POT_MIN : (d & A8_RIGHT) ? POT_MAX : POT_CENTRE;
+            in.pot[2 * pb + 1] = (d & A8_UP) ? POT_MIN : (d & A8_DOWN) ? POT_MAX : POT_CENTRE;
         }
         /* Game Settings > Horizontal center: controller 1's stick x, moved
          * (+ = right) - at rest too, where the core would read 114. Not
@@ -992,24 +1023,24 @@ bool a8_input_frame(void) {
          * 5-way): the core reads those only when both pots are at 114. */
         int hofs = a8_settings_game_paddle_ofs();
         if (hofs) {
-            if (in.pot[0] != A8_POT_NONE) {
-                int x = in.pot[0] + hofs;
-                in.pot[0] = (int16_t)(x < POT_MIN ? POT_MIN : x > POT_MAX ? POT_MAX : x);
-            } else if (!(in.stick[0] & (A8_UP | A8_DOWN | A8_LEFT | A8_RIGHT))) {
+            if (in.pot[2 * pb] != A8_POT_NONE) {
+                int x = in.pot[2 * pb] + hofs;
+                in.pot[2 * pb] = (int16_t)(x < POT_MIN ? POT_MIN : x > POT_MAX ? POT_MAX : x);
+            } else if (!(in.stick[pb] & (A8_UP | A8_DOWN | A8_LEFT | A8_RIGHT))) {
                 int x = 114 + hofs;
-                in.pot[0] = (int16_t)(x < POT_MIN ? POT_MIN : x > POT_MAX ? POT_MAX : x);
+                in.pot[2 * pb] = (int16_t)(x < POT_MIN ? POT_MIN : x > POT_MAX ? POT_MAX : x);
             }
         }
         /* Red / click (Duo: the 5-way's press): bottom fire; Green: top
          * fire; Yellow: * - unless the game's Game Settings say otherwise
          * (2.1 defaults: Yellow nothing) */
         Mapped m = mapped_buttons(true, false);
-        if (m.fire) in.trig[0] = 1;
+        if (m.fire) in.trig[pb] = 1;
         if (m.top) in.shift = 1;
         if (m.key >= 0) in.key = m.key;
         if (m.j2) {                           /* controller 2's stick to the edges: */
-            in.stick[1] |= m.j2;              /* its directions, which the core reads */
-            in.pot[2] = in.pot[3] = A8_POT_NONE;   /* when the pots are at rest */
+            in.stick[pj2] |= m.j2;              /* its directions, which the core reads */
+            in.pot[2 * pj2] = in.pot[2 * pj2 + 1] = A8_POT_NONE;   /* when the pots are at rest */
         }
         kb_level = m.keyboard;
         scale_level = m.scale;
@@ -1017,12 +1048,18 @@ bool a8_input_frame(void) {
         if (low(PIN_START))  in.key = AKEY_5200_START;
     } else {
         for (int n = 0; n < NUM_PORTS; n++) {
-            in.stick[n] = port_dirs(n);
-            in.trig[n] = port_fire(n);
+            const int p = pport[n];
+            if (p < 0) continue;
+            in.stick[p] |= port_dirs(n);
+            if (port_fire(n)) in.trig[p] = 1;
         }
 #ifndef PICO_5200
-        for (int n = 0; n < 2; n++)           /* paddles: A, B per port */
-            for (int a = 0; a < 2; a++) in.pot[2 * n + a] = paddles_pot(n, a);
+        for (int n = 0; n < 2; n++) {         /* paddles: A, B per port (its player's pair) */
+            const int p = pport[n];
+            if (p < 0) continue;
+            for (int a = 0; a < 2; a++)
+                if (in.pot[2 * p + a] == A8_POT_NONE) in.pot[2 * p + a] = paddles_pot(n, a);
+        }
 #else
         if (pad >= 0 && pad < 12) in.key = KEYPAD_800[pad];
         if (pad == 12) in.start = 1;
@@ -1060,9 +1097,9 @@ bool a8_input_frame(void) {
         uint8_t joy = joycon_read(nullptr, nullptr, a8_osk_is_open() ? OSK_JOY_DEAD : 30,
                                   a8_osk_is_open() ? OSK_JOY_DEAD : 30) | five_way();
 #ifdef A8_USB_HOST
-        joy |= usb_stick_dirs(0);                    /* pad 1's analog stick, as the Joy-Con */
+        if (!usb1_apart) joy |= usb_stick_dirs(0);                    /* pad 1's analog stick, as the Joy-Con */
 #endif
-        nav = in.stick[0] | joy;
+        nav = in.stick[pb] | joy;
         /* Red / click: fire; Green: OPTION; Yellow: SPACE; right side
          * (2.1 defaults: Green fire, Yellow nothing) -
          * button: RETURN (Duo: the 5-way's press is fire) - unless the
@@ -1071,17 +1108,17 @@ bool a8_input_frame(void) {
         bool fire = m.fire;
         if (joy_paddle && !a8_osk_is_open()) {
 #ifdef A8_USB_HOST
-            in.pot[0] = usb_analog(0) ? usb_paddle(0) : joycon_paddle();
+            in.pot[2 * pb] = !usb1_apart && usb_analog(0) ? usb_paddle(0) : joycon_paddle();
 #else
-            in.pot[0] = joycon_paddle();
+            in.pot[2 * pb] = joycon_paddle();
 #endif
-            if (fire) in.stick[0] |= A8_LEFT;           /* paddle 1's button */
+            if (fire) in.stick[pb] |= A8_LEFT;           /* paddle 1's button */
         } else if (a8_settings_game_trak() && !a8_osk_is_open()) {
-            trak_read(in, in.stick[0] | five_way());    /* (port 1's joystick and the D-pad too) */
-            if (fire) in.trig[0] = 1;
+            trak_read(in, in.stick[pb] | five_way());    /* (port 1's joystick and the D-pad too) */
+            if (fire) in.trig[pb] = 1;
         } else {
-            if (!a8_settings_game_stick_off()) in.stick[0] |= joy;   /* (Thumbstick Off: the port's own) */
-            if (fire) in.trig[0] = 1;
+            if (!a8_settings_game_stick_off()) in.stick[pb] |= joy;   /* (Thumbstick Off: the port's own) */
+            if (fire) in.trig[pb] = 1;
         }
         in.start  |= low(PIN_START) || m.start;
         in.select = low(PIN_SELECT) || m.select;
@@ -1090,7 +1127,7 @@ bool a8_input_frame(void) {
         if (low(VP_OPTION)) in.option = 1;          /* (the serial key, the USB keyboard's F2) */
 #endif
         if (m.key >= 0) in.key = m.key;
-        in.stick[1] |= m.j2;                  /* joystick 2 (twin-stick games) */
+        in.stick[pj2] |= m.j2;                  /* joystick 2 (twin-stick games) */
         kb_level = m.keyboard;
         scale_level = m.scale;
 
@@ -1109,40 +1146,44 @@ bool a8_input_frame(void) {
      * 2 stick; with Game Settings > Thumbstick: Paddle, paddle 2 (port 1's
      * second paddle - its button the RIGHT line, as a real pair's); else
      * joystick 2's directions. */
-    if (usb_pads_connected(1)) {
-        const uint32_t p2 = usb_pad2();
+    /* (and pad 1, as player pu[0], when that isn't the Joy-Con's: Players,
+     * 2026-12-18 - its D-pad, stick and buttons its own, as pad 2's) */
+    for (int pad = 0; pad < 2; pad++) {
+        const int pp = pu[pad];
+        if ((pad == 0 && !usb1_apart) || pp < 0 || !usb_pads_connected(pad)) continue;
+        const uint32_t p2 = usb_pads_buttons(pad);
         const bool is5200 = a8_is_5200();
-        const bool paddle2 = !is5200 && a8_settings_game_paddle() && usb_analog(1) && !a8_osk_is_open();
+        const bool paddle2 = pad == 1 && !is5200 && a8_settings_game_paddle() && usb_analog(1) && !a8_osk_is_open();
         uint8_t d2 = 0;
         if (p2 & A8U_UP) d2 |= A8_UP;
         if (p2 & A8U_DOWN) d2 |= A8_DOWN;
         if (p2 & A8U_LEFT) d2 |= A8_LEFT;
         if (p2 & A8U_RIGHT) d2 |= A8_RIGHT;
         int16_t x2, y2;
-        if (is5200 && usb_pots(1, &x2, &y2)) {
+        if (is5200 && usb_pots(pad, &x2, &y2)) {
             const bool pushed2 = x2 < 114 - 16 || x2 > 114 + 16 || y2 < 114 - 16 || y2 > 114 + 16;
-            if (pushed2 || !d2) { in.pot[2] = x2; in.pot[3] = y2; }
+            if (pushed2 || !d2) { in.pot[2 * pp] = x2; in.pot[2 * pp + 1] = y2; }
         }
-        if (paddle2) in.pot[1] = usb_paddle(1);
-        else d2 |= usb_stick_dirs(1);
-        in.stick[1] |= d2;
-        if (d2 && is5200 && in.pot[2] == A8_POT_NONE) in.pot[2] = in.pot[3] = A8_POT_NONE;
+        if (paddle2) in.pot[2 * pb + 1] = usb_paddle(1);   /* (the Joy-Con's paddle pair: its second) */
+        else d2 |= usb_stick_dirs(pad);
+        in.stick[pp] |= d2;
+        if (d2 && is5200 && in.pot[2 * pp] == A8_POT_NONE) in.pot[2 * pp] = in.pot[2 * pp + 1] = A8_POT_NONE;
         /* (a 5200 game: controller 2's D-pad as its stick's edges, as pad 1's
          * above - unless its analog stick is pushed) */
         if (d2 && is5200) {
-            const bool pushed2 = usb_pots(1, &x2, &y2) &&
+            const bool pushed2 = usb_pots(pad, &x2, &y2) &&
                                  (x2 < 114 - 16 || x2 > 114 + 16 || y2 < 114 - 16 || y2 > 114 + 16);
             if (!pushed2) {
-                in.pot[2] = (d2 & A8_LEFT) ? POT_MIN : (d2 & A8_RIGHT) ? POT_MAX : POT_CENTRE;
-                in.pot[3] = (d2 & A8_UP) ? POT_MIN : (d2 & A8_DOWN) ? POT_MAX : POT_CENTRE;
+                in.pot[2 * pp] = (d2 & A8_LEFT) ? POT_MIN : (d2 & A8_RIGHT) ? POT_MAX : POT_CENTRE;
+                in.pot[2 * pp + 1] = (d2 & A8_UP) ? POT_MIN : (d2 & A8_DOWN) ? POT_MAX : POT_CENTRE;
             }
         }
         const uint32_t slots = usb_slots(p2);
         for (int slot = 0; slot < A8_GB_COUNT; slot++) {
             if (!(slots & (1u << slot))) continue;
             uint8_t a = a8_settings_game_action(slot, is5200);
-            if ((a == A8_ACT_FIRE || a == A8_ACT_TOP_FIRE) && paddle2) in.stick[0] |= A8_RIGHT;   /* paddle 2's button */
-            else if (a == A8_ACT_FIRE || a == A8_ACT_TOP_FIRE) in.trig[1] = 1;
+            if ((a == A8_ACT_FIRE || a == A8_ACT_TOP_FIRE) && paddle2) in.stick[pb] |= A8_RIGHT;   /* paddle 2's button */
+            else if (a == A8_ACT_FIRE || a == A8_ACT_TOP_FIRE) in.trig[pp] = 1;
             else if (a == A8_ACT_START) { if (is5200) in.key = AKEY_5200_START; else in.start = 1; }
             else if (a == A8_ACT_SELECT) in.select = 1;
             else if (a == A8_ACT_OPTION) in.option = 1;
@@ -1188,7 +1229,7 @@ bool a8_input_frame(void) {
     if (a8_osk_is_open()) {
         /* Red and the click type a key whatever the game maps them to
          * (Game Settings), so a remapped Red can't lock the keyboard */
-        if (low(PIN_RED) || low(PIN_CLICK) || low(PIN_SLOT_CLICK)) in.trig[0] = 1;
+        if (low(PIN_RED) || low(PIN_CLICK) || low(PIN_SLOT_CLICK)) in.trig[pb] = 1;
         static uint8_t dirs_was = 0;
         static uint32_t repeat_at = 0;
         uint8_t dirs = nav;
@@ -1205,24 +1246,24 @@ bool a8_input_frame(void) {
         static const int KEY_DOWN_FRAMES = 4, KEY_UP_FRAMES = 4;
         static int down_left = 0, up_left = 0, key = -1;
         static bool fire_was = false;
-        bool fire_edge = in.trig[0] && !fire_was;
-        fire_was = in.trig[0];
+        bool fire_edge = in.trig[pb] && !fire_was;
+        fire_was = in.trig[pb];
         if (fire_edge && a8_osk_key() == A8_OSK_DRIVE) {    /* DRV: not an Atari key */
             /* (no longer on the keyboard: Game Settings' Disk drive 1) */
             bool on = a8_toggle_drive1();
             a8_display_toast(on ? "DRIVE ON" : "DRIVE OFF");
-            in.trig[0] = 0;
+            in.trig[pb] = 0;
             if (a8_settings.keyboard == A8_KBD_ONE_KEY) a8_osk_close();
         }
         if (fire_edge && a8_osk_key() == A8_OSK_RESET) {    /* RST: the Atari's RESET key */
             a8_request_warmstart();                         /* once (a8_platform.c) */
             a8_display_toast("RESET");
-            in.trig[0] = 0;
+            in.trig[pb] = 0;
             a8_osk_close();                                 /* the game runs it at once */
         }
         if (fire_edge && a8_osk_key() == A8_OSK_GAME) {     /* the gear: Game Settings */
             game_cfg_wanted = true;                         /* main.cpp opens it */
-            in.trig[0] = 0;
+            in.trig[pb] = 0;
             a8_osk_close();
         }
 #ifdef A8_VCS
@@ -1233,22 +1274,22 @@ bool a8_input_frame(void) {
             a8_osk_vcs_labels();
             a8_display_toast(w ? (vcs_difficulty_b(1) ? "R DIFF: B" : "R DIFF: A")     /* (11 characters at most) */
                                : (vcs_difficulty_b(0) ? "L DIFF: B" : "L DIFF: A"));
-            in.trig[0] = 0;
+            in.trig[pb] = 0;
             if (a8_settings.keyboard == A8_KBD_ONE_KEY) a8_osk_close();
         }
         if (fire_edge && a8_osk_key() == A8_OSK_VCS_COLOR) {
             vcs_toggle_color();
             a8_osk_vcs_labels();
             a8_display_toast(vcs_color() ? "COLOR" : "B/W");
-            in.trig[0] = 0;
+            in.trig[pb] = 0;
             if (a8_settings.keyboard == A8_KBD_ONE_KEY) a8_osk_close();
         }
 #endif
         if (fire_edge && a8_osk_key() == A8_OSK_CTRL) {     /* CTRL: with the next key */
             a8_osk_set_ctrl(!a8_osk_ctrl());
-            in.trig[0] = 0;
+            in.trig[pb] = 0;
         }
-        if (key < 0 && in.trig[0] && a8_osk_key() >= 0) {  /* a new key (not DRV / RST / the gear / CTRL) */
+        if (key < 0 && in.trig[pb] && a8_osk_key() >= 0) {  /* a new key (not DRV / RST / the gear / CTRL) */
             key = a8_osk_key();
             if (a8_osk_ctrl()) {                       /* (Ctrl + T ...) */
                 char t[12];
@@ -1263,7 +1304,7 @@ bool a8_input_frame(void) {
             up_left = KEY_UP_FRAMES;
         }
         if (key >= 0) {
-            if (in.trig[0] || down_left > 0) {         /* down */
+            if (in.trig[pb] || down_left > 0) {         /* down */
                 in.key = key;
                 if (down_left > 0) down_left--;
             } else if (up_left > 0) {                  /* up, the game still runs */
@@ -1275,9 +1316,9 @@ bool a8_input_frame(void) {
             }
         }
         osk_running = key >= 0;
-        in.stick[0] = 0;
-        in.trig[0] = 0;
-        in.pot[0] = in.pot[1] = A8_POT_NONE;
+        in.stick[pb] = 0;
+        in.trig[pb] = 0;
+        in.pot[2 * pb] = in.pot[2 * pb + 1] = A8_POT_NONE;
         in.shift = 0;
     } else {
         osk_running = false;

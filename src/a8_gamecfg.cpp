@@ -85,7 +85,7 @@ static const int SLOT_ORDER[A8_GB_COUNT] = { A8_GB_RED, A8_GB_GREEN, A8_GB_YELLO
 
 /* The rows: a button slot (0 .. A8_GB_COUNT - 1), or one of these. */
 enum { ROW_STICK = 20, ROW_PADDLE_OFS, ROW_MACHINE, ROW_SCALE, ROW_DRIVE, ROW_RESET, ROW_BACK,
-       ROW_VOLUME, ROW_SOUND, ROW_FAV, ROW_DELETE };
+       ROW_VOLUME, ROW_SOUND, ROW_FAV, ROW_DELETE, ROW_PLAYERS };
 
 #ifdef PICO_TINY_SCREEN
 static const int ROW_H = 10, LIST_Y = 10, SHOWN = 7, PANEL_W = 160, PANEL_H = 80, FONT = 1, TEXT_X = 2;
@@ -104,7 +104,7 @@ static bool value_auto = false;              /* (value_text: the database's choi
  * Machine, Scale, Disk drive 1, Favorite, Reset, Delete file, Back: 11 -
  * 2026-12-17: it was + 10, and Favorite + Delete file overran it into the
  * game list's count, which then read 26 - ROW_BACK) */
-static const int MAX_ROWS = A8_GB_COUNT + 11;
+static const int MAX_ROWS = A8_GB_COUNT + 12;   /* (+ Players, 2026-12-18) */
 static int rows[MAX_ROWS], n_rows = 0, first_shown = 0;
 static void add_row(int r) { if (n_rows < MAX_ROWS) rows[n_rows++] = r; }
 static bool g5200 = false, g2600 = false, g_in_game = false;
@@ -194,6 +194,10 @@ static void value_text(int row, char *buf, size_t cap, bool *changed) {
         *changed = g != 0;
         return;
     }
+    case ROW_PLAYERS:                        /* Settings > Players, or changed for this game */
+        snprintf(buf, cap, "%s", a8_settings_players_name(a8_settings_game_players()));
+        *changed = a8_settings_game_players() != A8_PLAYERS_DEFAULT;
+        return;
     case ROW_FAV:
         snprintf(buf, cap, "%s", a8_settings_game_fav() ? "Yes" : "No");
         *changed = a8_settings_game_fav();
@@ -222,6 +226,7 @@ static const char *row_name(int row) {
     case ROW_DRIVE: return "Disk drive 1";
     case ROW_RESET: return "Reset to defaults";
     case ROW_FAV:   return "Favorite";
+    case ROW_PLAYERS: return "Players";
     case ROW_DELETE: return "Delete file";
     default:        return "Back";
     }
@@ -485,6 +490,9 @@ void a8_gamecfg_screen(const char *name, bool is5200, bool in_game, bool has_dis
     if (!is5200 && !is2600) add_row(ROW_MACHINE);
     add_row(ROW_SCALE);                           /* (Scale modes: both panels now) */
     if (!is5200 && has_disk) add_row(ROW_DRIVE);
+#ifdef PICO_XL
+    add_row(ROW_PLAYERS);                         /* (the XL: its ports, Joy-Con and USB pads) */
+#endif
     add_row(ROW_FAV);
     add_row(ROW_RESET);
     if (deletable) add_row(ROW_DELETE);
@@ -556,6 +564,10 @@ void a8_gamecfg_screen(const char *name, bool is5200, bool in_game, bool has_dis
             a8_settings_set_game_drive_off(off);
             /* in a game: now, too (it has loaded, or the user wouldn't ask) */
             if (g_in_game && off == (bool)a8_drive1_is_on()) a8_toggle_drive1();
+            draw_row(sel, true);
+        } else if (row == ROW_PLAYERS && (dir || (p & A8M_OK))) {
+            const int g = a8_settings_game_players() + (dir < 0 ? -1 : 1);
+            a8_settings_set_game_players((g + A8_PLAYER_PRESETS) % A8_PLAYER_PRESETS);
             draw_row(sel, true);
         } else if (row == ROW_FAV && (dir || (p & A8M_OK))) {
             a8_settings_set_game_fav(!a8_settings_game_fav());

@@ -114,7 +114,8 @@ enum { CFG_PADDLE = 0x01,                         /* the Joy-Con is paddle 1 */
        CFG_SETTINGS = CFG_PADDLE | CFG_DRIVE_OFF | CFG_MACH_MASK | CFG_TRAK | CFG_STICK_SET | CFG_DRIVING };   /* not on the defaults */
 /* GameCfg.spare's bits */
 enum { CFG2_STICK_OFF = 0x01,                     /* Thumbstick Off: the Joy-Con / D-pad not port 1 (2026-12-17) */
-       CFG2_FAV = 0x02 };                         /* a favourite: the game list's FAV tab (2026-12-17) */
+       CFG2_FAV = 0x02,                           /* a favourite: the game list's FAV tab (2026-12-17) */
+       CFG2_PLAYERS = 0x0C, CFG2_PLAYERS_SHIFT = 2 };   /* Game Settings > Players: A8_PLAYERS_* (2026-12-18) */
 struct GameCfg {
     uint32_t hash;
     uint8_t flags;
@@ -262,6 +263,11 @@ void a8_settings_load(void) {
             a8_settings.game_screen = m.game_screen;
         if (m.magic == MORE_MAGIC && m.check == more_check(m) && m.spare[0])
             a8_settings.list_tab = m.spare[0] - 1;       /* (0: none saved - All) */
+        /* Settings > Players: spare[1..5], a player + 2 (1: none; 0: none
+         * saved - as it comes) */
+        if (m.magic == MORE_MAGIC && m.check == more_check(m))
+            for (int i = 0; i < A8_SRCS; i++)
+                if (m.spare[1 + i] && m.spare[1 + i] <= 5) a8_settings_set_player(i, m.spare[1 + i] - 2);
     }
     Stored s;
     memcpy(&s, a8_flash_read(A8_SETTINGS_PHYS), sizeof(s));
@@ -328,6 +334,7 @@ static void save(void) {
     m.magic = MORE_MAGIC;
     m.game_screen = (uint8_t)a8_settings.game_screen;
     m.spare[0] = (uint8_t)(a8_settings.list_tab + 1);  /* the game list's tab */
+    for (int i = 0; i < A8_SRCS; i++) m.spare[1 + i] = (uint8_t)(a8_settings_player(i) + 2);   /* Players */
     m.check = more_check(m);
     memcpy(sector + MORE_AT, &m, sizeof(m));
     /* the saved records, but the current game's as it is now (at the end:
@@ -530,6 +537,39 @@ void a8_settings_set_game_fav(bool on) {
     cur.spare = on ? (uint8_t)(cur.spare | CFG2_FAV) : (uint8_t)(cur.spare & ~CFG2_FAV);
     cur_changed();
 }
+/* ---- Players ---------------------------------------------------------- */
+static const int8_t PLAYER_DEFAULT[A8_SRCS] = { 0, 1, 0, 0, 1 };   /* port 1, Joy-Con, USB 1: player 1 */
+static int8_t players[A8_SRCS] = { 0, 1, 0, 0, 1 };
+int a8_settings_player(int src) { return src >= 0 && src < A8_SRCS ? players[src] : -1; }
+int a8_settings_player_default(int src) { return src >= 0 && src < A8_SRCS ? PLAYER_DEFAULT[src] : -1; }
+void a8_settings_set_player(int src, int player) {
+    if (src < 0 || src >= A8_SRCS || player < -1 || player > 3) return;
+    if (src == A8_SRC_BUILTIN && player < 0) return;   /* (the Joy-Con is always someone: Thumbstick Off for none) */
+    players[src] = (int8_t)player;
+}
+int a8_settings_game_players(void) {
+    const int p = (cur.spare & CFG2_PLAYERS) >> CFG2_PLAYERS_SHIFT;
+    return p < A8_PLAYER_PRESETS ? p : A8_PLAYERS_DEFAULT;
+}
+void a8_settings_set_game_players(int preset) {
+    if (preset < 0 || preset >= A8_PLAYER_PRESETS || preset == a8_settings_game_players()) return;
+    cur.spare = (uint8_t)((cur.spare & ~CFG2_PLAYERS) | (preset << CFG2_PLAYERS_SHIFT));
+    cur_changed();
+}
+int a8_settings_player_of(int src) {
+    int p = a8_settings_player(src);
+    switch (a8_settings_game_players()) {
+    case A8_PLAYERS_SWAP:  if (p == 0 || p == 1) p ^= 1; break;
+    case A8_PLAYERS_USB34: if (src == A8_SRC_USB1) p = 2; if (src == A8_SRC_USB2) p = 3; break;
+    default: break;
+    }
+    return p;
+}
+const char *a8_settings_players_name(int preset) {
+    static const char *const N[A8_PLAYER_PRESETS] = { "Default", "Swap 1-2", "USB as 3-4" };
+    return preset >= 0 && preset < A8_PLAYER_PRESETS ? N[preset] : "";
+}
+
 bool a8_settings_path_fav(const char *path) {
     uint32_t h = 2166136261u;                     /* (as a8_settings_set_game) */
     for (const char *p = path; *p; p++) h = (h ^ (uint8_t)tolower((unsigned char)*p)) * 16777619u;
@@ -674,11 +714,12 @@ void a8_settings_save_game(void) {
 
 /* The rows, in the order shown; which there are depends on the device. */
 enum { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_MACHINE, ROW_TV, ROW_PADDLES, ROW_SCALE, ROW_TEST, ROW_BACK,
-       ROW_SOUND, ROW_SCREEN, ROW_GAMESCR };
+       ROW_SOUND, ROW_SCREEN, ROW_GAMESCR, ROW_PLAYERS };
 #if defined(PICO_XL)
 /* (the Fruit Jam's, and Paddle sensitivity: the XL has paddle ports) */
+/* (Players, 2026-12-18: which player each controller is - its own page) */
 static const int ROW_LIST[] = { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_SOUND, ROW_GAMESCR, ROW_SCREEN,
-                                ROW_SCALE, ROW_MACHINE, ROW_TV, ROW_PADDLES, ROW_TEST, ROW_BACK };
+                                ROW_SCALE, ROW_MACHINE, ROW_TV, ROW_PADDLES, ROW_PLAYERS, ROW_TEST, ROW_BACK };
 #elif defined(PICO_FRUITJAM) && defined(A8_HDMI)
 static const int ROW_LIST[] = { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_SOUND, ROW_SCREEN, ROW_SCALE,
                                 ROW_MACHINE, ROW_TV, ROW_TEST, ROW_BACK };
@@ -700,14 +741,16 @@ static const int ROWS = sizeof(ROW_LIST) / sizeof(ROW_LIST[0]);
 /* 160x80: the 6x8 font, 10 px rows, 7 at a time (the list scrolls), names
  * short enough to leave room for the value (26 characters a row). */
 static const char *const NAMES[] = { "Keyboard", "FPS display", "Volume", "Machine", "TV system",
-                                     "Paddles", "Scale", "Controller test", "Back", "Sound", "Screen", "Game scr." };
+                                     "Paddles", "Scale", "Controller test", "Back", "Sound", "Screen", "Game scr.",
+                                     "Players" };
 static const int ROW_H = 10, LIST_Y = 10, SHOWN = 7, PANEL_W = 160, FONT = 1, TEXT_X = 2;
 #else
 static const char *const NAMES[] = { "Keyboard", "FPS display", "Volume", "Default machine", "TV system",
                                      "Paddle sensitivity", "Scale", "Controller test", "Back",
-                                     "Sound output", "Screen mode", "Game screen" };
+                                     "Sound output", "Screen mode", "Game screen", "Players" };
 #if defined(PICO_XL)
-static const int ROW_H = 16, LIST_Y = 32, SHOWN = ROWS, PANEL_W = 320, FONT = 2, TEXT_X = 16;   /* (12 rows, to 224; was 17: 11 rows) */
+/* (13 rows from 28, 15 px: to 223, the footer under them; 12 of 16 px from 32 until Players) */
+static const int ROW_H = 15, LIST_Y = 28, SHOWN = ROWS, PANEL_W = 320, FONT = 2, TEXT_X = 16;   /* (12 rows, to 224; was 17: 11 rows) */
 #elif defined(PICO_FRUITJAM) && defined(A8_HDMI)
 static const int ROW_H = 18, LIST_Y = 32, SHOWN = ROWS, PANEL_W = 320, FONT = 2, TEXT_X = 16;   /* (10 rows) */
 #else
@@ -739,6 +782,12 @@ static void value_text(int row, char *buf, size_t cap) {
     case ROW_SCALE:    snprintf(buf, cap, "%s", SCALE_NAMES[a8_settings.scale]); break;
     case ROW_SOUND:    snprintf(buf, cap, "%s", a8_settings_sound_name(a8_settings.sound_out)); break;
     case ROW_GAMESCR:  snprintf(buf, cap, "%s", GAMESCR_NAMES[a8_settings.game_screen]); break;
+    case ROW_PLAYERS: {                      /* "as it comes", or "Custom" */
+        bool same = true;
+        for (int i = 0; i < A8_SRCS; i++) same = same && a8_settings_player(i) == a8_settings_player_default(i);
+        snprintf(buf, cap, "%s", same ? "Default" : "Custom");
+        break;
+    }
 #ifdef A8_HDMI
     case ROW_SCREEN:   snprintf(buf, cap, "%s", a8_display_hdmi_mode_name(pend_mode)); break;
 #endif
@@ -968,6 +1017,18 @@ void a8_settings_screen(void) {
         const int row = ROW_LIST[sel];
         if (pressed & (A8M_LEFT | A8M_RIGHT | A8M_OK)) {
             if (row == ROW_BACK) { if (pressed & A8M_OK) break; }
+            else if (row == ROW_PLAYERS) {
+                if (pressed & A8M_OK) {
+                    int8_t was[A8_SRCS];
+                    for (int i = 0; i < A8_SRCS; i++) was[i] = (int8_t)a8_settings_player(i);
+                    while (a8_input_menu() & A8M_OK) delay(10);
+                    a8_settings_players_screen();
+                    for (int i = 0; i < A8_SRCS; i++) if (was[i] != a8_settings_player(i)) dirty = true;
+                    draw_screen(sel);
+                    prev = 0xFF;                 /* MENU still down: not a "back" */
+                    continue;
+                }
+            }
             else if (row == ROW_TEST) {
                 if (pressed & A8M_OK) {
                     while (a8_input_menu() & A8M_OK) delay(10);
@@ -997,4 +1058,86 @@ void a8_settings_screen(void) {
     }
     while (a8_input_menu() & (A8M_BACK | A8M_OK)) delay(10);
     if (dirty) save();
+}
+
+/* ---- Settings > Players (2026-12-18) -----------------------------------
+ * A row a controller: the player it is (left / right), green on the one it
+ * comes as. The Joy-Con (and the unit's buttons) always someone's; a port
+ * or a USB pad may be no one's. */
+void a8_settings_players_screen(void) {
+    static const char *const SRC_NAMES[A8_SRCS] = { "Port 1", "Port 2", "Joy-Con + buttons", "USB pad 1", "USB pad 2" };
+    static const char *const P_NAMES[5] = { "None", "Player 1", "Player 2", "Player 3", "Player 4" };
+    const int N = A8_SRCS + 1;                             /* + Back */
+    TFT_eSPI &tft = a8_tft();
+#ifdef PICO_TINY_SCREEN
+    const int rh = 10, y0 = 10, tx = 2, font = 1, w = 160;
+#else
+    const int rh = 22, y0 = 34, tx = 16, font = 2, w = 320;
+#endif
+    auto row = [&](int i, bool sel) {
+        const int y = y0 + i * rh;
+        const uint16_t bg = sel ? COL_SEL_BG : COL_BG;
+        tft.fillRect(0, y, w, rh, bg);
+        tft.setTextFont(font);
+        tft.setTextColor(COL_TEXT, bg);
+        tft.setCursor(tx, y + (font == 1 ? 1 : (rh - 16) / 2 + 1));
+        if (i == A8_SRCS) { tft.print("Back"); return; }
+        tft.print(SRC_NAMES[i]);
+        const int p = a8_settings_player(i);
+        const char *v = P_NAMES[p + 1];
+        tft.setTextColor(sel ? COL_TEXT : p == a8_settings_player_default(i) ? TFT_GREEN : COL_VALUE, bg);
+        tft.setCursor(w - tx - tft.textWidth(v), y + (font == 1 ? 1 : (rh - 16) / 2 + 1));
+        tft.print(v);
+    };
+    auto screen = [&](int sel) {
+        tft.fillScreen(COL_BG);
+        tft.setTextWrap(false);
+        tft.setTextFont(font);
+        tft.setTextColor(COL_TITLE, COL_BG);
+#ifdef PICO_TINY_SCREEN
+        tft.setCursor(tx, 0);
+        tft.print("PLAYERS");
+        tft.drawFastHLine(0, 8, w, COL_HINT);
+#else
+        tft.setCursor(8, 6);
+        tft.print("PLAYERS");
+        tft.drawFastHLine(0, 25, w, COL_HINT);
+#endif
+        for (int i = 0; i < N; i++) row(i, i == sel);
+#ifndef PICO_TINY_SCREEN
+        tft.setTextFont(1);
+        tft.setTextColor(COL_HINT, COL_BG);
+        tft.setCursor(8, y0 + N * rh + 8);
+        tft.print("Players 3 and 4: 400/800 and 5200 games only.");
+        tft.setCursor(8, y0 + N * rh + 20);
+        tft.print("A game can change these: Game Settings > Players.");
+        tft.setTextFont(2);
+        tft.setCursor(8, 222);
+        tft.print("LEFT / RIGHT: change    MENU: back");
+#endif
+    };
+    int sel = 0;
+    screen(sel);
+    for (uint32_t t0 = millis(); a8_input_menu() && millis() - t0 < 1000; ) delay(10);
+    uint8_t prev = 0xFF;
+    for (;;) {
+        const uint8_t b = a8_input_menu(), pressed = b & ~prev;
+        prev = b;
+        const int old = sel;
+        if (pressed & A8M_UP)   sel = sel > 0 ? sel - 1 : N - 1;
+        if (pressed & A8M_DOWN) sel = sel < N - 1 ? sel + 1 : 0;
+        if (sel != old) { row(old, false); row(sel, true); }
+        if (sel == A8_SRCS && (pressed & A8M_OK)) break;
+        if (sel < A8_SRCS && (pressed & (A8M_LEFT | A8M_RIGHT | A8M_OK))) {
+            /* None, 1 .. 4 in turn (the Joy-Con: 1 .. 4) */
+            const int lo = sel == A8_SRC_BUILTIN ? 0 : -1, n = 4 - lo;
+            const int dir = (pressed & A8M_LEFT) ? -1 : 1;
+            const int p = a8_settings_player(sel);
+            a8_settings_set_player(sel, lo + ((p - lo + dir) % n + n) % n);
+            row(sel, true);
+        }
+        if (pressed & A8M_BACK) break;
+        delay(10);
+    }
+    while (a8_input_menu() & (A8M_BACK | A8M_OK)) delay(10);
 }
