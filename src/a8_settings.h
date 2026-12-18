@@ -71,7 +71,12 @@ void a8_settings_set_game_driving(bool on);
  * this start, not saved; a8_settings_game_stick_auto() true until it's
  * picked (Game Settings shows it in green). */
 void a8_settings_game_default_stick(bool driving);
+/* The Thumbstick is the database's default (Game Settings: green - one of
+ * the choices; picking it follows the database again). */
 bool a8_settings_game_stick_auto(void);
+/* The database's default: 0 none, 1 Paddle, 2 Driving (a game running, or
+ * looked up from the game list: a8_settings_game_default_stick). */
+int  a8_settings_game_stick_default(void);
 /* Thumbstick Off: the Joy-Con, the D-pad and USB pad 1's stick not on port 1
  * in the game (the on-screen keyboard still moves with them) - a real
  * controller there alone. */

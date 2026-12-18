@@ -733,6 +733,11 @@ const char *a8_menu_pick(void) {
                 const int idx = view_at(sel);
                 while (a8_input_menu() & A8M_GREEN) delay(10);
                 a8_settings_set_game(games[idx].path);
+                /* (a 2600 game: its database Thumbstick, shown green) */
+                if (!strcmp(games[idx].kind, "2600")) {
+                    const int d = vcs_db_stick(games[idx].path);
+                    if (d) a8_settings_game_default_stick(d == 2);
+                }
                 a8_gamecfg_screen(games[idx].name, strcmp(games[idx].kind, "5200") == 0, false,
                                   !strcmp(games[idx].kind, "DISK") || !strcmp(games[idx].kind, "ZIP"),
                                   strcmp(games[idx].kind, "2600") == 0);

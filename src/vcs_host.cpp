@@ -369,6 +369,40 @@ extern "C" void emu_sndPlaySound(int chan, int volume, int freq) { (void)chan; (
  * the keypad's keys went to the left port, which Star Raiders doesn't
  * read. Read here, before vcs_Start: the ROM whole into the screen buffer
  * (idle yet), or straight from the flash (a zip's game, a mapped file). */
+/* The database's entry for an MD5, or nullptr. */
+static const uint8_t *db_find(const uint8_t md5[16]) {
+    int lo = 0, hi = (int)(sizeof(VCS_DB) / sizeof(VCS_DB[0]));
+    while (lo < hi) {
+        const int mid = (lo + hi) / 2;
+        const int c = memcmp(VCS_DB[mid], md5, 8);
+        if (c == 0) return VCS_DB[mid];
+        if (c < 0) lo = mid + 1; else hi = mid;
+    }
+    return nullptr;
+}
+
+int vcs_db_stick(const char *path) {
+    const char *dot = strrchr(path, '.');
+    if (dot && !strcasecmp(dot, ".zip")) return 0;   /* (its game unpacked only to play it) */
+    md5_ctx c;
+    md5_init(&c);
+    uint8_t buf[512];
+    size_t size = 0;
+    if (!romfs_peek(path, 0, buf, 1, &size) || size == 0 || size > 65536) return 0;   /* (its size) */
+    for (size_t at = 0; at < size; ) {         /* (a peek at a time: the screen buffer holds the list) */
+        const size_t n = size - at < sizeof(buf) ? size - at : sizeof(buf);   /* (within the file) */
+        size_t sz;
+        if (!romfs_peek(path, (long)at, buf, n, &sz)) return 0;
+        md5_update(&c, buf, n);
+        at += n;
+    }
+    uint8_t md5[16];
+    md5_final(&c, md5);
+    const uint8_t *e = db_find(md5);
+    if (!e) return 0;
+    return (e[8] & 0x7F) == 4 ? 2 : ((e[8] & 0x7F) == 2 || (e[9] & 0x7F) == 2) ? 1 : 0;
+}
+
 static void db_apply(const char *path) {
     db_driving[0] = db_driving[1] = false;
     const uint8_t *rom = nullptr;
@@ -382,12 +416,8 @@ static void db_apply(const char *path) {
     if (!rom || n == 0 || n > 65536) return;
     uint8_t md5[16];
     md5_hash(rom, n, md5);
-    int lo = 0, hi = (int)(sizeof(VCS_DB) / sizeof(VCS_DB[0]));
-    while (lo < hi) {
-        const int mid = (lo + hi) / 2;
-        const int c = memcmp(VCS_DB[mid], md5, 8);
-        if (c == 0) {
-            const uint8_t *e = VCS_DB[mid];
+    {
+        if (const uint8_t *e = db_find(md5)) {
             int l = e[8] & 0x7F, r = e[9] & 0x7F;
             db_driving[0] = l == 4;                  /* (driving: the joystick lines, a Gray code on two) */
             db_driving[1] = r == 4;
@@ -402,9 +432,7 @@ static void db_apply(const char *path) {
             xl_dbg("[2600] database: controllers %d / %d%s%s\r\n", l, r,
                    e[8] & 0x80 ? ", paddles swapped" : "", e[9] & 0x80 ? ", ports swapped" : "");
 #endif
-            return;
         }
-        if (c < 0) lo = mid + 1; else hi = mid;
     }
 }
 

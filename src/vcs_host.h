@@ -13,6 +13,10 @@ int  vcs_raw_cart_is_2600(const uint8_t *tail, long size);
  * 2600 game: .a26, or a .bin / .rom that looks like one. */
 int  vcs_file_is_2600(const char *path);
 
+/* The game database's Thumbstick for the file (the game list's Game
+ * Settings): 0 none, 1 Paddle, 2 Driving - a zip's game: 0. */
+int  vcs_db_stick(const char *path);
+
 void vcs_game_start(const char *path);   /* core 0, the emulator's stack */
 void vcs_game_frame(void);               /* one frame (controls read first) */
 bool vcs_running(void);
@@ -26,6 +30,7 @@ int  vcs_color(void);
 void vcs_toggle_color(void);
 #else
 static inline bool vcs_running(void) { return false; }
+static inline int  vcs_db_stick(const char *path) { (void)path; return 0; }
 static inline int  vcs_difficulty_b(int which) { (void)which; return 1; }
 static inline int  vcs_color(void) { return 1; }
 #endif
