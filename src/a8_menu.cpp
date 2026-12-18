@@ -597,7 +597,15 @@ static void draw_row(int pos, int top, bool sel) {
 #ifdef PICO_TINY_SCREEN
         tft.setTextColor(sel ? COL_TEXT : TFT_YELLOW, bg);
 #else
-        tft.fillCircle(TEXT_X / 2, y + ROW_H / 2, 3, TFT_YELLOW);
+        /* a star (a dot until 2026-12-17): 5 points, its tips 5 px out */
+        static const int8_t TIP[5][2] = { {0,-5}, {5,-2}, {3,4}, {-3,4}, {-5,-2} };
+        static const int8_t DIP[5][2] = { {1,-2}, {2,1}, {0,2}, {-2,1}, {-1,-2} };
+        const int cx = TEXT_X / 2, cy = y + ROW_H / 2;
+        for (int k = 0; k < 5; k++) {
+            const int j = (k + 4) % 5;               /* the dip before this tip */
+            tft.fillTriangle(cx, cy, cx + DIP[j][0], cy + DIP[j][1], cx + TIP[k][0], cy + TIP[k][1], TFT_YELLOW);
+            tft.fillTriangle(cx, cy, cx + TIP[k][0], cy + TIP[k][1], cx + DIP[k][0], cy + DIP[k][1], TFT_YELLOW);
+        }
 #endif
     }
 #ifdef PICO_TINY_SCREEN
