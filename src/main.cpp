@@ -420,6 +420,9 @@ static void loop_2600(void) {
     if (a8_input_frame()) {
         pico_audio_amp_off();
         a8_display_stop();
+#ifdef PICO_XL
+        xl_dbg("[exit] display stopped, saving the game's settings\r\n");
+#endif
         a8_settings_save_game();
         handoff_volume_write(pico_audio_get_volume_pct());
         handoff_relaunch_arcade();
@@ -505,6 +508,9 @@ void loop() {
         /* MENU held: back to the game list */
         pico_audio_amp_off();
         a8_display_stop();
+#ifdef PICO_XL
+        xl_dbg("[exit] display stopped, saving the game's settings\r\n");
+#endif
         a8_settings_save_game();       /* Joy-Con mode / Game Settings changed: after the display stops */
         handoff_volume_write(pico_audio_get_volume_pct());
         handoff_relaunch_arcade();

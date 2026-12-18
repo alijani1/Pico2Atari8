@@ -2,6 +2,9 @@
 #include <Arduino.h>
 #include <hardware/structs/watchdog.h>
 #include "pico_handoff.h"
+#ifdef PICO_XL
+#include "xl_board.h"
+#endif
 
 #ifdef A8_LCD_MIRROR
 /* a8_display.cpp: the LCD's transfer finished before the reset (its CS is
@@ -48,9 +51,16 @@ extern "C" void handoff_flags_write(int flags) {
 
 extern "C" void handoff_relaunch_arcade(void) {
     Serial.println("[handoff] relaunch arcade");
+#ifdef PICO_XL
+    xl_dbg("[handoff] relaunch arcade at %lu ms\r\n", (unsigned long)millis());   /* (the bench: exit froze) */
+#endif
     watchdog_hw->scratch[HANDOFF_SCRATCH_ARCADE] = HANDOFF_RELAUNCH_MAGIC;
     delay(50);
     LCD_QUIESCE();
+#ifdef PICO_XL
+    xl_dbg("[handoff] LCD quiet, rebooting\r\n");
+    delay(5);                                    /* (the line out of the UART) */
+#endif
     rp2040.reboot();
 }
 

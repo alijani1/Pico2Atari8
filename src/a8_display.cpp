@@ -1260,6 +1260,11 @@ void a8_display_set_lcd_in_game(bool on) {
  * 60 MHz is ~20 ms, over its ~18 ms queue). */
 static void lcd_hdmi_note(void) {
     static const char *const GS[A8_GAMESCRS] = { "Auto", "HDMI only", "Both" };
+    /* (busy as lcd_push: a reboot waits for it - a reset in the middle of a
+     * byte misaligns the panel, and the next firmware can't draw on it) */
+    lcd_busy = true;
+    __dmb();
+    if (!lcd_ready) { lcd_busy = false; return; }
     const int gs = a8_settings.game_screen >= 0 && a8_settings.game_screen < A8_GAMESCRS ? a8_settings.game_screen : 0;
     char line[40];
     snprintf(line, sizeof(line), "Settings > Game screen: %s", GS[gs]);
@@ -1279,6 +1284,8 @@ static void lcd_hdmi_note(void) {
     tft.drawString(line, tft.width() / 2, tft.height() / 2 + 18);
     tft.setTextDatum(TL_DATUM);
     tft.endWrite();
+    __dmb();
+    lcd_busy = false;
 }
 
 /* Core 1, every loop: the menus' canvas every 20 ms (a game: from the
