@@ -136,6 +136,7 @@ static_assert(GAMES_AT + sizeof(StoredCfgs) <= 4096, "Game Settings fit the sect
 static GameCfg cur;                       /* the game being played / set up */
 static bool cur_set = false, cur_dirty = false;
 static bool cur_stick_auto = false;   /* the Thumbstick as the 2600 database said (not picked) */
+static uint8_t stick_default = 0;      /* this game's database Thumbstick: 0 none, 1 paddle, 2 driving */
 static uint32_t this_game = 0;            /* hash of the game being played */
 static bool games_dirty = false;
 
@@ -451,6 +452,7 @@ void a8_settings_set_game(const char *path) {
     int i = game_index();
     cur_set = true;
     cur_stick_auto = false;
+    stick_default = 0;
     cur_dirty = false;
     if (i >= 0) {
         cur = saved_cfg(i);
@@ -517,6 +519,7 @@ void a8_settings_set_game_stick_off(bool on) {
 }
 
 void a8_settings_game_default_stick(bool driving) {
+    stick_default = driving ? 2 : 1;             /* (for Reset, even if picked) */
     if (!cur_set || (cur.flags & CFG_STICK_SET)) return;   /* (its own choice, saved: that) */
     cur.flags = (uint8_t)((cur.flags & ~CFG_STICK_MODES) | (driving ? CFG_DRIVING : CFG_PADDLE));
     cur_stick_auto = true;                       /* (not cur_changed: not saved) */
@@ -565,6 +568,11 @@ void a8_settings_game_reset(void) {
     memset(cur.btn, A8_ACT_DEFAULT, sizeof(cur.btn));
     cur.ofs = 0;
     cur.scale = 0;
+    cur.spare = 0;                               /* (Thumbstick Off too) */
+    cur_stick_auto = false;
+    /* the 2600 database's Thumbstick back at once (a game running: its
+     * start set stick_default) - from the game list, at its next start */
+    if (stick_default) a8_settings_game_default_stick(stick_default == 2);
     cur_changed();
 }
 
