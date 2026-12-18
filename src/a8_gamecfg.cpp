@@ -156,10 +156,11 @@ static void value_text(int row, char *buf, size_t cap, bool *changed) {
         snprintf(buf, cap, "%s", a8_settings_sound_name(a8_settings.sound_out));
         return;
     case ROW_STICK:
-        snprintf(buf, cap, "%s", a8_settings_game_paddle() ? "Paddle"
+        snprintf(buf, cap, "%s", a8_settings_game_stick_off() ? "Off" : a8_settings_game_paddle() ? "Paddle"
                                  : g2600 && a8_settings_game_driving() ? "Driving"
                                  : a8_settings_game_trak() && !g2600 ? "Trak-ball" : "Joystick");
-        *changed = a8_settings_game_paddle() || a8_settings_game_trak() || (g2600 && a8_settings_game_driving());
+        *changed = a8_settings_game_paddle() || a8_settings_game_trak() || (g2600 && a8_settings_game_driving()) ||
+                   a8_settings_game_stick_off();
         value_auto = *changed && a8_settings_game_stick_auto();
         return;
     case ROW_PADDLE_OFS: {
@@ -459,12 +460,14 @@ void a8_gamecfg_screen(const char *name, bool is5200, bool in_game, bool has_dis
         } else if (row == ROW_STICK && (dir || (p & A8M_OK))) {
             /* Joystick, Paddle, Trak-ball - a 2600 game: Driving (left: the
              * other way) */
-            int m = a8_settings_game_paddle() ? 1
+            /* (and Off: the port's own controller alone) */
+            int m = a8_settings_game_stick_off() ? 3 : a8_settings_game_paddle() ? 1
                   : (g2600 ? a8_settings_game_driving() : a8_settings_game_trak()) ? 2 : 0;
-            m = (m + (dir < 0 ? 2 : 1)) % 3;
+            m = (m + (dir < 0 ? 3 : 1)) % 4;
             a8_settings_set_game_paddle(m == 1);
             if (g2600) a8_settings_set_game_driving(m == 2);
             else a8_settings_set_game_trak(m == 2);
+            a8_settings_set_game_stick_off(m == 3);
             draw_row(sel, true);
         } else if (row == ROW_PADDLE_OFS && (dir || (p & A8M_OK))) {
             /* 1 a step; held over 1.5 s, 5 (the range is 226 steps) */

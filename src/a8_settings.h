@@ -72,6 +72,11 @@ void a8_settings_set_game_driving(bool on);
  * picked (Game Settings shows it in green). */
 void a8_settings_game_default_stick(bool driving);
 bool a8_settings_game_stick_auto(void);
+/* Thumbstick Off: the Joy-Con, the D-pad and USB pad 1's stick not on port 1
+ * in the game (the on-screen keyboard still moves with them) - a real
+ * controller there alone. */
+bool a8_settings_game_stick_off(void);
+void a8_settings_set_game_stick_off(bool on);
 void a8_settings_save_game(void);              /* ... the game ends (if it changed) */
 
 /* Game Settings (a8_gamecfg.cpp), per game like the Joy-Con mode: what

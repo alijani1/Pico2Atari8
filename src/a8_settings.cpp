@@ -112,13 +112,15 @@ enum { CFG_PADDLE = 0x01,                         /* the Joy-Con is paddle 1 */
        CFG_DRIVING = 0x80,                        /* a 2600 game: the Joy-Con a driving controller */
        CFG_STICK_MODES = CFG_PADDLE | CFG_TRAK | CFG_DRIVING,
        CFG_SETTINGS = CFG_PADDLE | CFG_DRIVE_OFF | CFG_MACH_MASK | CFG_TRAK | CFG_STICK_SET | CFG_DRIVING };   /* not on the defaults */
+/* GameCfg.spare's bits */
+enum { CFG2_STICK_OFF = 0x01 };                   /* Thumbstick Off: the Joy-Con / D-pad not port 1 (2026-12-17) */
 struct GameCfg {
     uint32_t hash;
     uint8_t flags;
     uint8_t btn[CFG_BTNS];                        /* A8_ACT_*; A8_ACT_DEFAULT = as shipped */
     int8_t ofs;                                   /* Paddle / Horizontal center */
     uint8_t scale;                                /* 0 = Settings > Scale, else mode + 1 */
-    uint8_t spare;
+    uint8_t spare;                                /* CFG2_* (0 before 2026-12-17) */
 };
 struct StoredCfgs {
     uint32_t magic, count;
@@ -472,6 +474,7 @@ static int game_index(void) {
 static bool cur_is_default(void) {
     if (cur.flags & CFG_SETTINGS) return false;
     if (cur.ofs != 0 || cur.scale != 0) return false;   /* centre offset, own Scale */
+    if (cur.spare) return false;                        /* (Thumbstick Off) */
     for (uint8_t b : cur.btn) if (b != A8_ACT_DEFAULT) return false;
     return true;
 }
@@ -491,6 +494,7 @@ bool a8_settings_game_paddle(void) { return (cur.flags & CFG_PADDLE) != 0; }
 static void stick_mode_set(uint8_t mode, bool on) {
     if (on == ((cur.flags & mode) != 0)) return;
     cur.flags = on ? (uint8_t)((cur.flags & ~CFG_STICK_MODES) | mode) : (uint8_t)(cur.flags & ~mode);
+    if (on) cur.spare &= (uint8_t)~CFG2_STICK_OFF;
     cur.flags |= CFG_STICK_SET;
     cur_stick_auto = false;
     cur_changed();
@@ -501,6 +505,16 @@ void a8_settings_set_game_paddle(bool on) { stick_mode_set(CFG_PADDLE, on); }
 bool a8_settings_game_driving(void) { return (cur.flags & CFG_DRIVING) != 0; }
 void a8_settings_set_game_driving(bool on) { stick_mode_set(CFG_DRIVING, on); }
 bool a8_settings_game_stick_auto(void) { return cur_stick_auto; }
+
+bool a8_settings_game_stick_off(void) { return (cur.spare & CFG2_STICK_OFF) != 0; }
+void a8_settings_set_game_stick_off(bool on) {
+    if (on == a8_settings_game_stick_off()) return;
+    if (on) cur.flags &= (uint8_t)~CFG_STICK_MODES;
+    cur.spare = on ? (uint8_t)(cur.spare | CFG2_STICK_OFF) : (uint8_t)(cur.spare & ~CFG2_STICK_OFF);
+    cur.flags |= CFG_STICK_SET;
+    cur_stick_auto = false;
+    cur_changed();
+}
 
 void a8_settings_game_default_stick(bool driving) {
     if (!cur_set || (cur.flags & CFG_STICK_SET)) return;   /* (its own choice, saved: that) */

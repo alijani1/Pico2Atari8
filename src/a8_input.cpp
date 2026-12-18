@@ -1068,7 +1068,7 @@ bool a8_input_frame(void) {
             trak_read(in, in.stick[0] | five_way());    /* (port 1's joystick and the D-pad too) */
             if (fire) in.trig[0] = 1;
         } else {
-            in.stick[0] |= joy;
+            if (!a8_settings_game_stick_off()) in.stick[0] |= joy;   /* (Thumbstick Off: the port's own) */
             if (fire) in.trig[0] = 1;
         }
         in.start  |= low(PIN_START) || m.start;
