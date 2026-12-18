@@ -760,7 +760,10 @@ const char *a8_menu_pick(void) {
             if (sel >= top + ROWS) top = sel - ROWS + 1;
             if (top > n - ROWS) top = n - ROWS;
             if (top < 0) top = 0;
-            draw_tabs();
+            /* (all of it: the save lent the canvas out as its sector buffer,
+             * and the screens show it again only once it's filled whole -
+             * a8_display_scratch; the tabs and rows alone left both frozen) */
+            draw_frame();
             draw_list(top, sel);
         }
         blue_was = blue;
