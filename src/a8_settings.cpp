@@ -69,7 +69,7 @@ static uint32_t more_check(const StoredMore &m) {
     return h;
 }
 
-A8Settings a8_settings = { A8_KBD_ONE_KEY, false, false, false, A8_PADDLES_MEDIUM, A8_SCREEN_SCALE_DEFAULT,
+A8Settings a8_settings = { A8_KBD_AUTO_PAUSE, false, false, false, A8_PADDLES_MEDIUM, A8_SCREEN_SCALE_DEFAULT,   /* (keyboard: One key before 2026-12-17) */
                            0, 0 };
 
 static const char *const KEYBOARD_NAMES[A8_KBD_MODES] = { "Pause+Auto Resume", "Auto-pause", "Keep running" };
@@ -269,7 +269,7 @@ void a8_settings_load(void) {
 #endif
         return;
     }
-    a8_settings.keyboard = s.keyboard < A8_KBD_MODES ? s.keyboard : A8_KBD_ONE_KEY;
+    a8_settings.keyboard = s.keyboard < A8_KBD_MODES ? s.keyboard : A8_KBD_AUTO_PAUSE;
     a8_settings.fps = s.fps != 0;
     a8_settings.machine_800 = s.machine_800 != 0;
     a8_settings.pal = s.pal != 0;
