@@ -1471,6 +1471,10 @@ bool a8_input_menu_lr_firm(void) {
     return axis_dir(joy_x, vx, 85) && !axis_dir(joy_y, vy, 40);
 }
 
+/* The game list's Blue: a favourite or not (the button only - a pad's Y
+ * is Yellow there). */
+bool a8_input_menu_blue(void) { return hw_low(PIN_BLUE); }
+
 bool a8_input_menu_yellow(void) {
     bool y = hw_low(PIN_YELLOW);
 #ifdef A8_USB_HOST

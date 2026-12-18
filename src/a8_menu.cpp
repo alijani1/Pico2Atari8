@@ -382,6 +382,22 @@ static int tab_of(int i) {
 static bool in_tab(int i, int t) {
     return t == TAB_ALL || (t == TAB_FAV ? games[i].fav : tab_of(i) == t);
 }
+static void count_tabs(void);
+/* Each game's favourite as saved (a8_settings), the tabs counted again;
+ * the tab kept if it still has games. (After Settings / Game Settings:
+ * 2026-12-17, the FAV tab was gone after Settings.) */
+static void refresh_favs(void) {
+#ifdef PICO_XL
+    int before = 0, after = 0;
+    for (int i = 0; i < found; i++) before += games[i].fav;
+#endif
+    for (int i = 0; i < found; i++) games[i].fav = a8_settings_path_fav(games[i].path);
+    count_tabs();
+#ifdef PICO_XL
+    for (int i = 0; i < found; i++) after += games[i].fav;
+    xl_dbg("[menu] favourites: %d in the list, %d saved\r\n", before, after);   /* TODO: remove (the bench) */
+#endif
+}
 static void count_tabs(void) {
     memset(tab_count, 0, sizeof(tab_count));
     for (int i = 0; i < found; i++) {
@@ -727,6 +743,26 @@ const char *a8_menu_pick(void) {
         }
         /* Yellow / the stick's right: the next tab (one with games), left:
          * the one before; the same game kept if it's in that one too */
+        /* Blue: the game a favourite / not, saved at once */
+        static bool blue_was = true;
+        const bool blue = a8_input_menu_blue();
+        if (blue && !blue_was && view_at(sel) < found) {
+            const int idx = view_at(sel);
+            a8_settings_set_game(games[idx].path);
+            a8_settings_set_game_fav(!a8_settings_game_fav());
+            a8_settings_save_game();
+            refresh_favs();
+            if (tab != TAB_ALL && !tab_count[tab]) tab = TAB_ALL;   /* (the last favourite gone) */
+            const int pos = view_pos(idx), n = view_n();
+            sel = pos >= 0 ? pos : (sel < n ? sel : n - 1);
+            if (sel < top) top = sel;
+            if (sel >= top + ROWS) top = sel - ROWS + 1;
+            if (top > n - ROWS) top = n - ROWS;
+            if (top < 0) top = 0;
+            draw_tabs();
+            draw_list(top, sel);
+        }
+        blue_was = blue;
         const bool yellow = a8_input_menu_yellow();
         const int tab_dir = (yellow && !yellow_was) || (lr_new & A8M_RIGHT) ? 1 : (lr_new & A8M_LEFT) ? -1 : 0;
         if (tab_dir && tabs_on()) {
@@ -788,11 +824,9 @@ const char *a8_menu_pick(void) {
                     found--;
                     settings_row--;
                     drive_row--;
-                } else {
-                    games[idx].fav = a8_settings_game_fav();
                 }
                 a8_settings_save_game();
-                count_tabs();
+                refresh_favs();
                 if (tab != TAB_ALL && !tab_count[tab]) tab = TAB_ALL;   /* (its last one gone) */
                 {   /* the same game kept in view if it's still in this tab */
                     const int pos = idx < found ? view_pos(idx) : -1;
@@ -818,6 +852,8 @@ const char *a8_menu_pick(void) {
                 const int idx = view_at(sel);
                 if (idx == settings_row) {                  /* Settings */
                     a8_settings_screen();
+                    refresh_favs();
+                    if (tab != TAB_ALL && !tab_count[tab]) { tab = TAB_ALL; sel = 0; top = 0; }
                     draw_frame();
                     draw_list(top, sel);
                     if (found == 0) draw_empty();
