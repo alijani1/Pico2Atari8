@@ -628,7 +628,7 @@ static void draw_row(int pos, int top, bool sel) {
 static void draw_counter(int sel) {
     TFT_eSPI &tft = a8_tft();
     tft.setTextFont(FONT);
-    tft.setTextColor(COL_HINT, COL_BG);
+    tft.setTextColor(TFT_YELLOW, COL_BG);          /* (yellow, 2026-12-17: easier to see than the hint grey) */
     const int n = tab_count[tab];
 #ifdef PICO_TINY_SCREEN
     tft.fillRect(100, 0, 60, 9, COL_BG);
@@ -642,7 +642,7 @@ static void draw_counter(int sel) {
     tft.fillRect(tabs_end, 6, PANEL_W - tabs_end, 16, COL_BG);
     if (tab != TAB_SYS && sel < n) {               /* (right-aligned: the gear's chip before it) */
         char c[16];
-        snprintf(c, sizeof(c), "%d / %d", sel + 1, n);
+        snprintf(c, sizeof(c), "%d/%d", sel + 1, n);   /* (no spaces: 2026-12-17, past 99 it reached the gear) */
         tft.setCursor(PANEL_W - 6 - tft.textWidth(c), 6);
         tft.print(c);
     }
