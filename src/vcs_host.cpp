@@ -271,7 +271,9 @@ struct Drive { int idle = 999; uint8_t phase = 0; int acc = 0, held = 0; };
 static Drive drive[2];
 static uint8_t drive_lines(Drive &d, uint8_t s) {
     static const uint8_t GRAY[4] = { 0, 1, 3, 2 };
-    const int dir = (s & A8_RIGHT) ? 1 : (s & A8_LEFT) ? -1 : 0;
+    /* (left steps the code forwards, 00 01 11 10: right did, and the car
+     * turned the other way - bench, Indy 500, 2026-12-17) */
+    const int dir = (s & A8_LEFT) ? 1 : (s & A8_RIGHT) ? -1 : 0;
     if (dir) {
         if (d.idle >= 30) {                            /* (taking over: from the lines as they are) */
             const uint8_t now = (uint8_t)((s & A8_UP ? 1 : 0) | (s & A8_DOWN ? 2 : 0));
