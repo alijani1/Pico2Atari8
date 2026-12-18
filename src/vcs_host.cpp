@@ -261,15 +261,23 @@ extern "C" void emu_DrawVsync(void) {}
  * turns it, 8 steps a second rising to 40 over a second's hold (2026-12-17
  * bench, Indy 500: 3..15 - after PicoCartReader's 2..20 by the Joy-Con's
  * tilt - was far too slow).
- * Only once the stick has turned it: a real driving controller on the
- * port goes on through as it is. Called once a frame. */
+ * Only while the stick turns it (and half a second after): otherwise a real
+ * driving controller on the port goes through as it is - it latched on for
+ * the game once the stick had turned it, and the real one on port 1 did
+ * nothing after (bench, 2026-12-17); the stick then takes up from where the
+ * real one is, no jump. Called once a frame. */
 static bool db_driving[2];                   /* the database: a driving controller on the port */
-struct Drive { bool active = false; uint8_t phase = 0; int acc = 0, held = 0; };
+struct Drive { int idle = 999; uint8_t phase = 0; int acc = 0, held = 0; };
 static Drive drive[2];
 static uint8_t drive_lines(Drive &d, uint8_t s) {
+    static const uint8_t GRAY[4] = { 0, 1, 3, 2 };
     const int dir = (s & A8_RIGHT) ? 1 : (s & A8_LEFT) ? -1 : 0;
     if (dir) {
-        d.active = true;
+        if (d.idle >= 30) {                            /* (taking over: from the lines as they are) */
+            const uint8_t now = (uint8_t)((s & A8_UP ? 1 : 0) | (s & A8_DOWN ? 2 : 0));
+            for (uint8_t i = 0; i < 4; i++) if (GRAY[i] == now) d.phase = i;
+        }
+        d.idle = 0;
         if (d.held < 60) d.held++;
         d.acc += dir * (8 + d.held * 32 / 60);         /* steps a second, a frame at a time */
         while (d.acc >= 60)  { d.phase = (d.phase + 1) & 3; d.acc -= 60; }
@@ -277,9 +285,9 @@ static uint8_t drive_lines(Drive &d, uint8_t s) {
     } else {
         d.held = 0;
         d.acc = 0;
+        if (d.idle < 999) d.idle++;
     }
-    if (!d.active) return s;
-    static const uint8_t GRAY[4] = { 0, 1, 3, 2 };
+    if (d.idle >= 30) return s;                        /* (half a second: the port's own) */
     const uint8_t g = GRAY[d.phase];
     return (uint8_t)((g & 1 ? A8_UP : 0) | (g & 2 ? A8_DOWN : 0));
 }
