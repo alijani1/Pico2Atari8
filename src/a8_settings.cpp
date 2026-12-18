@@ -158,12 +158,14 @@ static const uint8_t DEFAULT_800[A8_GB_COUNT] = {
     A8_ACT_FIRE, A8_ACT_FIRE, A8_ACT_OPTION, A8_ACT_FIRE, 0x21 /* AKEY_SPACE */, 0x0c /* AKEY_RETURN */,
     A8_ACT_KEYBOARD };
 #else
+/* (Yellow: the next Scale mode since 2026-12-17 - a MENU tap was; nothing
+ * before) */
 static const uint8_t DEFAULT_800[A8_GB_COUNT] = {
-    A8_ACT_FIRE, A8_ACT_FIRE, A8_ACT_NONE, A8_ACT_FIRE, A8_ACT_NONE, 0x0c /* AKEY_RETURN */,
+    A8_ACT_FIRE, A8_ACT_FIRE, A8_ACT_SCALE, A8_ACT_FIRE, A8_ACT_NONE, 0x0c /* AKEY_RETURN */,
     A8_ACT_KEYBOARD };
 #endif
 static const uint8_t DEFAULT_5200[A8_GB_COUNT] = {
-    A8_ACT_FIRE, A8_ACT_TOP_FIRE, A8_ACT_NONE, A8_ACT_FIRE, A8_ACT_NONE, A8_ACT_NONE,
+    A8_ACT_FIRE, A8_ACT_TOP_FIRE, A8_ACT_SCALE, A8_ACT_FIRE, A8_ACT_NONE, A8_ACT_NONE,
     A8_ACT_KEYBOARD };
 
 static bool cur_is_default(void);

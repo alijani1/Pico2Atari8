@@ -359,7 +359,8 @@ static const uint16_t COL_BG = TFT_BLACK, COL_TEXT = TFT_WHITE, COL_SEL_BG = 0x2
  * All, 800 (400/800/XL: .xex, cartridges, disks, zips of them), 5200 and
  * 2600 - by each game's kind, not its folder. Shown as chips across the
  * top when the list has games of two machines or more (a tab with none is
- * left out); Yellow steps to the next. Settings and the ROM drive are at
+ * left out); Yellow steps to the next (2026-12-17: the stick's left / right
+ * now). Settings and the ROM drive are at
  * the end of every tab. The tab is kept for the next start (a8_settings,
  * saved as a game is picked). (2026-12-16: the machines' games were all in
  * one list.) */
@@ -494,7 +495,7 @@ static void draw_hint(int pos) {
     const char *t = eight ? (a8_settings.machine_800 ? "FIRE: play   SELECT: 800XL   GREEN: settings"
                                                      : "FIRE: play   SELECT: 400/800   GREEN: settings")
                   : game ? (tabs_on() ? "FIRE: play   GREEN: settings   < >: tab" : "FIRE: play   GREEN: settings")
-                  : (tabs_on() ? "FIRE: open   < > or YELLOW: tab" : "FIRE: open");
+                  : (tabs_on() ? "FIRE: open   < >: tab" : "FIRE: open");
     if (t == shown) return;
     shown = t;
     TFT_eSPI &tft = a8_tft();
@@ -729,7 +730,7 @@ const char *a8_menu_pick(void) {
             while (a8_input_menu() & A8M_BACK) delay(10);
             handoff_exit_to_cartreader();
         }
-        /* Yellow / the stick's right: the next tab (one with games), left:
+        /* Yellow (until 2026-12-17) / the stick's right: the next tab (one with games), left:
          * the one before; the same game kept if it's in that one too */
         /* Blue: the game a favourite / not, saved at once */
         static bool blue_was = true;
@@ -754,8 +755,10 @@ const char *a8_menu_pick(void) {
             draw_list(top, sel);
         }
         blue_was = blue;
+        /* (Yellow stepped the tabs too until 2026-12-17: the stick's left /
+         * right alone now) */
         const bool yellow = a8_input_menu_yellow();
-        const int tab_dir = (yellow && !yellow_was) || (lr_new & A8M_RIGHT) ? 1 : (lr_new & A8M_LEFT) ? -1 : 0;
+        const int tab_dir = (lr_new & A8M_RIGHT) ? 1 : (lr_new & A8M_LEFT) ? -1 : 0;
         if (tab_dir && tabs_on()) {
             const int keep = view_at(sel);
             tab = tab_step(tab, tab_dir);

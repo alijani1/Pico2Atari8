@@ -39,8 +39,8 @@
  *   Black / White     START / SELECT
  *   Green / Yellow    OPTION / SPACE;  Blue  on-screen keyboard
  *                     (2.1 defaults: Green fire, Yellow nothing)
- *   MENU              tap in a game: the next Scale mode; hold 1 s: back
- *                     to the game list
+ *   MENU              tap in a game: the next Scale mode (2026-12-17:
+ *                     Yellow's now, by default); hold 1 s: back to the game list
  *
  * Adafruit Fruit Jam (PICO_FRUITJAM, the headless sound test): only its
  * three buttons - 1 fire, 2 START, 3 the next game on the drive.
@@ -55,7 +55,8 @@
  *   Red, Green, Yellow, Blue, side buttons: Game Settings' slots (as the Quad)
  *   Black / White     START / SELECT (as the Duo)
  *   MENU              tap: the next Scale mode (as Pico2Arcade's MENU tap;
- *                     the keyboard is Blue's); hold 1 s: the game list
+ *                     the keyboard is Blue's - 2026-12-17: Yellow's now, by
+ *                     default; a tap closes the keyboard); hold 1 s: the game list
  *   USB pads          their D-pad / stick joystick 1 (through the "5-way"
  *                     slot here, PIN_5WAY), B A X Y L R the slots Red Green
  *                     Yellow Blue side L side R, Start / Select START /
@@ -1305,14 +1306,11 @@ bool a8_input_frame(void) {
                               (unsigned long)(millis() - menu_since), a8_osk_is_open() ? "open" : "closed");
             } else
 #endif
+            /* (2026-12-17: no longer the next Scale mode - Yellow's by
+             * default now, Game Settings) */
             if (a8_osk_is_open()) {
                 a8_osk_close();
                 Serial.printf("[input] MENU tap (%lu ms): keyboard closed\n", (unsigned long)(millis() - menu_since));
-            } else {
-                a8_settings_next_scale();
-                a8_display_toast(a8_screen_scale_names[a8_settings_scale_now()]);
-                Serial.printf("[input] MENU tap (%lu ms): scale %s\n", (unsigned long)(millis() - menu_since),
-                              a8_screen_scale_names[a8_settings_scale_now()]);
             }
         }
         menu_seen_up = true; menu_down = false; return false;
