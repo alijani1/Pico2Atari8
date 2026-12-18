@@ -275,9 +275,45 @@ void a8_frame(void)
 
 /* ---- display ----------------------------------------------------------- */
 
+/* Scale STRETCH: the rows the game draws (ANTIC's playfield lines), at
+ * least the standard 192 (24-215) around their middle - a game with more
+ * (a status line below them) shows all (2026-12-17: cut off at 215). The
+ * most over 30 frames; grows at once, shrinks after 4 windows smaller. */
+static void stretch_track(void)
+{
+	extern int a8_antic_first, a8_antic_last;
+	static int win_first = 240, win_last = -1, frames = 0, smaller = 0;
+	static int top = 24, bottom = 215;
+	if (a8_antic_first <= a8_antic_last) {
+		if (a8_antic_first < win_first) win_first = a8_antic_first;
+		if (a8_antic_last > win_last) win_last = a8_antic_last;
+	}
+	if (++frames < 30) return;
+	frames = 0;
+	int f = win_first, l = win_last;
+	win_first = 240;
+	win_last = -1;
+	if (f > l) return;                        /* (nothing drawn: as it was) */
+	if (l - f + 1 < 192) {                    /* (192 at least, around its middle) */
+		const int mid = (f + l) / 2;
+		f = mid - 96;
+		if (f < 0) f = 0;
+		if (f > 240 - 192) f = 240 - 192;
+		l = f + 191;
+	}
+	if (f < top || l > bottom) smaller = 0;   /* more: at once */
+	else if (f == top && l == bottom) { smaller = 0; return; }
+	else if (++smaller < 4) return;           /* less: after a while */
+	smaller = 0;
+	top = f;
+	bottom = l;
+	a8_display_stretch_rows(top, bottom - top + 1);
+}
+
 void PLATFORM_DisplayScreen(void)
 {
 	a8_stage = "running";
+	stretch_track();
 	a8_display_frame();
 }
 

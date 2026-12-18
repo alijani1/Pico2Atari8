@@ -2848,6 +2848,11 @@ static int scanlines_to_curses_display = 0;
 #endif
 
 /* This function emulates one frame drawing screen at Screen_atari */
+/* Pico2Atari8: the frame's first and last Screen_atari rows ANTIC drew a
+ * playfield on (a mode line, playfield DMA on) - Scale STRETCH fits them
+ * (a8_platform.c); first > last: none. */
+int a8_antic_first = 0, a8_antic_last = -1;
+
 A8_RAM void ANTIC_Frame(int draw_display)
 {
 	static const UBYTE mode_type[32] = {
@@ -2874,6 +2879,8 @@ A8_RAM void ANTIC_Frame(int draw_display)
 		OVERSCREEN_LINE;
 	} while (ANTIC_ypos < 8);
 
+	a8_antic_first = Screen_HEIGHT;
+	a8_antic_last = -1;
 	scrn_ptr = (UWORD *) Screen_atari;
 #ifdef NEW_CYCLE_EXACT
 	ANTIC_cur_screen_pos = ANTIC_NOT_DRAWING;
@@ -3149,6 +3156,11 @@ A8_RAM void ANTIC_Frame(int draw_display)
 		GOEOL;
 #endif /* NEW_CYCLE_EXACT */
 		YPOS_BREAK_FLICKER;
+		if (anticmode >= 2 && (ANTIC_DMACTL & 3)) {	/* (Pico2Atari8: a playfield line) */
+			const int row = ANTIC_ypos - 9;		/* (GOEOL moved ypos on) */
+			if (row < a8_antic_first) a8_antic_first = row;
+			a8_antic_last = row;
+		}
 		scrn_ptr += Screen_WIDTH / 2;
 		dctr++;
 		dctr &= 0xf;

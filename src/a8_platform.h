@@ -74,6 +74,7 @@ int  a8_handle_crash(const char *path);
 uint64_t a8_time_us(void);
 void     a8_idle(void);              /* waiting for the audio ring: keep the rest alive */
 void     a8_display_frame(void);     /* Screen_atari is complete: show it */
+void     a8_display_stretch_rows(int top, int lines);   /* Scale STRETCH's rows (a8_display_set_stretch) */
 
 /* Debug: a line to the serial monitor, and where start-up has got to (the
  * core 1 heartbeat prints it, so it shows even if core 0 stops). */

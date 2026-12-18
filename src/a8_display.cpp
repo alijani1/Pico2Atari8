@@ -80,6 +80,7 @@ static volatile bool running = false;                   /* core 1 owns the panel
 static volatile uint32_t frames_shown = 0, frames_skipped = 0;
 static volatile uint32_t push_us_sum = 0, push_count = 0;   /* time per push */
 static volatile uint32_t rows_sum = 0;                      /* rows sent per push */
+static volatile int st_top = 24, st_lines = 192;      /* Scale STRETCH's rows (a8_display_set_stretch) */
 static uint32_t row_hash[SCR_H];                        /* what the panel shows */
 #ifndef PICO_TINY_SCREEN
 const char *const a8_screen_scale_names[A8_SCREEN_SCALES] = { "NORMAL", "TV", "TV SHARP", "PIXEL", "STRETCH" };
@@ -537,14 +538,17 @@ static void __not_in_flash_func(scale_frame)(int mode) {
                 for (int i = 0; i < w; i++) r[x0 + i] = scale_tmp[i * 4 / 3];
         }
     } else if (mode == A8_BIG_STRETCH) {
-        /* line y shows line 24 + y * 192 / 240: in place, the top half top
-         * down and the bottom half bottom up (each source still unwritten) */
-        for (int y = 0; y < SCR_H / 2; y++) {
-            int sy = 24 + y * 192 / SCR_H;
+        /* line y shows line top + y * lines / 240 (a8_display_set_stretch;
+         * 24 and 192 at first): in place, above the line that stays where
+         * it is top down, below it bottom up (each source still unwritten) */
+        const int top = st_top, lines = st_lines;
+        const int fixed = lines < SCR_H ? top * SCR_H / (SCR_H - lines) : 0;
+        for (int y = 0; y < fixed && y < SCR_H; y++) {
+            int sy = top + y * lines / SCR_H;
             if (sy != y) memcpy(frame8 + y * SCR_W, frame8 + sy * SCR_W, SCR_W);
         }
-        for (int y = SCR_H - 1; y >= SCR_H / 2; y--) {
-            int sy = 24 + y * 192 / SCR_H;
+        for (int y = SCR_H - 1; y >= fixed; y--) {
+            int sy = top + y * lines / SCR_H;
             if (sy != y) memcpy(frame8 + y * SCR_W, frame8 + sy * SCR_W, SCR_W);
         }
     }
@@ -596,7 +600,14 @@ void a8_display_core1_loop(void) {
         frame_ready = false;
     }
 }
-void a8_display_set_stretch(int top, int lines) { (void)top; (void)lines; }   /* (24 / 192 only) */
+extern "C" void a8_display_stretch_rows(int top, int lines) { a8_display_set_stretch(top, lines); }
+void a8_display_set_stretch(int top, int lines) {
+    if (top < 0) top = 0;
+    if (lines < 1) lines = 1;
+    if (top + lines > SCR_H) lines = SCR_H - top;
+    st_top = top;                        /* (core 1 reads both as it scales: a frame torn at worst) */
+    st_lines = lines;
+}
 void a8_display_palette_changed(void) { a8_display_palette(); }
 #endif  /* !A8_HDMI */
 
@@ -1344,6 +1355,7 @@ void a8_display_init(void) {
 }
 
 /* (core 1 reads the rows as it draws: a change shows from the next lines) */
+extern "C" void a8_display_stretch_rows(int top, int lines) { a8_display_set_stretch(top, lines); }
 void a8_display_set_stretch(int top, int lines) {
     if (top < 0) top = 0;
     if (lines < 1) lines = 1;
