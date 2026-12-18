@@ -258,8 +258,9 @@ extern "C" void emu_DrawVsync(void) {}
 /* A driving controller (Indy 500) from the stick: turning the wheel steps a
  * 2-bit Gray code (00 01 11 10; back the other way) on the UP / DOWN lines,
  * the game steering by which way and how fast it goes. Held left / right
- * turns it, 3 steps a second rising to 15 over a second's hold (as
- * PicoCartReader's 2..20 by the Joy-Con's tilt - 40 was too fast there).
+ * turns it, 8 steps a second rising to 40 over a second's hold (2026-12-17
+ * bench, Indy 500: 3..15 - after PicoCartReader's 2..20 by the Joy-Con's
+ * tilt - was far too slow).
  * Only once the stick has turned it: a real driving controller on the
  * port goes on through as it is. Called once a frame. */
 static bool db_driving[2];                   /* the database: a driving controller on the port */
@@ -270,7 +271,7 @@ static uint8_t drive_lines(Drive &d, uint8_t s) {
     if (dir) {
         d.active = true;
         if (d.held < 60) d.held++;
-        d.acc += dir * (3 + d.held * 12 / 60);         /* steps a second, a frame at a time */
+        d.acc += dir * (8 + d.held * 32 / 60);         /* steps a second, a frame at a time */
         while (d.acc >= 60)  { d.phase = (d.phase + 1) & 3; d.acc -= 60; }
         while (d.acc <= -60) { d.phase = (d.phase + 3) & 3; d.acc += 60; }
     } else {
