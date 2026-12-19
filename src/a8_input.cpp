@@ -392,6 +392,13 @@ static void serial_poll(void) {
  * not as a file of its own: an extra object file reorders the other
  * boards' linker veneers. What follows maps it onto the Atari. */
 #include "usb_pads.cpp"
+/* the pads' button profiles (a8_usbmap.h; 2026-12-18): a pad's buttons as
+ * Settings > Players > Set up a USB pad learnt them - padb(n) everywhere
+ * below instead of usb_pads_buttons(n) (Controller test: the raw ones) */
+#include "a8_usbmap.h"
+#define A8_USBMAP_PROFILES 1
+#include "a8_usbmap_impl.h"
+static uint32_t padb(int n) { return usbmap_apply(n, usb_pads_buttons(n)); }
 static bool    usb_in_game = false;                      /* a8_input_frame: yes, a8_input_menu: no */
 /* Players (2026-12-18): USB pad 1 another player than the Joy-Con's - its
  * own (as pad 2), not through the unit's buttons and D-pad (low, five_way)
@@ -547,8 +554,10 @@ static uint32_t usb_buttons(void) {
         Serial.printf("[usb] gamepads %d, keyboard %s%c", usb_pads_connected(0) + usb_pads_connected(1),
                       usb_pads_keyboard() ? "connected" : "none", 10);
     }
-    return (usb_in_game && usb1_apart ? 0 : usb_pads_buttons(0)) | (usb_in_game ? 0 : usb_pads_stick_dirs(0)) |
-           usb_kbd_buttons();
+    /* (a pad of its own player: its HOME still MENU) */
+    const uint32_t own = (usb_in_game && usb1_apart ? padb(0) : 0) | padb(1);
+    return (usb_in_game && usb1_apart ? 0 : padb(0)) | (usb_in_game ? 0 : usb_pads_stick_dirs(0)) |
+           usb_kbd_buttons() | (own & A8U_MENU);
 }
 
 /* ---- a pad's analog stick in a game, by the range it reports ---------------
@@ -590,7 +599,7 @@ static uint8_t usb_stick_dirs(int n) {
 }
 
 /* Player 2's pad: what it holds (A8U_*). */
-static uint32_t usb_pad2(void) { return usb_pads_buttons(1); }
+static uint32_t usb_pad2(void) { return padb(1); }
 
 /* A pad's A8U_* as Game Settings' slots (A8_GB_* bits). */
 static uint32_t usb_slots(uint32_t b) {
@@ -1151,7 +1160,7 @@ bool a8_input_frame(void) {
     for (int pad = 0; pad < 2; pad++) {
         const int pp = pu[pad];
         if ((pad == 0 && !usb1_apart) || pp < 0 || !usb_pads_connected(pad)) continue;
-        const uint32_t p2 = usb_pads_buttons(pad);
+        const uint32_t p2 = padb(pad);
         const bool is5200 = a8_is_5200();
         const bool paddle2 = pad == 1 && !is5200 && a8_settings_game_paddle() && usb_analog(1) && !a8_osk_is_open();
         uint8_t d2 = 0;
@@ -1394,10 +1403,10 @@ static uint8_t menu_usb(uint8_t b) {
     /* the pad's A: OK; B and the keyboard's Esc / Backspace: back; X: Game
      * Settings (Green on the other devices); Enter: OK */
     /* (player 2's pad too: D-pad / stick, A, B, X, Start as player 1's) */
-    const uint32_t u2 = usb_pads_buttons(1) | usb_pads_stick_dirs(1);
+    const uint32_t u2 = padb(1) | usb_pads_stick_dirs(1);
     /* (the pads' own buttons: the keyboard's fire keys share B's slot, and
      * Alt shouldn't be "back" here - the keyboard has Enter and Esc) */
-    const uint32_t u = usb_pads_buttons(0) | (u2 & ~(A8U_START | A8U_SELECT));
+    const uint32_t u = padb(0) | (u2 & ~(A8U_START | A8U_SELECT));
     if (u2 & A8U_UP)    b |= A8M_UP;
     if (u2 & A8U_DOWN)  b |= A8M_DOWN;
     if (u2 & A8U_LEFT)  b |= A8M_LEFT;
@@ -1490,8 +1499,8 @@ uint8_t a8_input_menu(void) {
     if (vpin_down(VP_SELECT)) b |= A8M_ALT;
     if (port_fire(1)) b |= A8M_OK;           /* (a joystick on port 2 too) */
     {   /* the pads' Start + Select / the keyboard's F12: back, as in a game */
-        const uint32_t u = usb_pads_buttons(0);
-        if (((u & A8U_START) && (u & A8U_SELECT)) || (usb_kbd_buttons() & A8U_MENU)) b |= A8M_BACK;
+        const uint32_t u = padb(0);
+        if (((u & A8U_START) && (u & A8U_SELECT)) || ((usb_kbd_buttons() | u | padb(1)) & A8U_MENU)) b |= A8M_BACK;
         else if (u & A8U_START) b |= A8M_OK;
         else if (u & A8U_SELECT) b |= A8M_ALT;
     }
@@ -1509,7 +1518,7 @@ uint8_t a8_input_menu_page(void) {
     if (hw_low(PIN_SIDE_UP))   b |= A8M_LEFT;
     if (hw_low(PIN_SIDE_DOWN)) b |= A8M_RIGHT;
 #ifdef A8_USB_HOST
-    const uint32_t u = usb_pads_buttons(0) | usb_pads_buttons(1);   /* a pad's L / R */
+    const uint32_t u = padb(0) | padb(1);   /* a pad's L / R */
     if (u & A8U_L) b |= A8M_LEFT;
     if (u & A8U_R) b |= A8M_RIGHT;
 #endif
@@ -1523,7 +1532,7 @@ bool a8_input_menu_blue(void) { return hw_low(PIN_BLUE); }
 bool a8_input_menu_yellow(void) {
     bool y = hw_low(PIN_YELLOW);
 #ifdef A8_USB_HOST
-    if ((usb_pads_buttons(0) | usb_pads_buttons(1)) & A8U_Y) y = true;
+    if ((padb(0) | padb(1)) & A8U_Y) y = true;
 #endif
     return y;
 }
@@ -1600,4 +1609,10 @@ bool a8_input_next_game(void) {
     since = 0;
     return false;
 }
+#endif
+
+#ifdef A8_USB_HOST
+/* Settings > Players > Set up a USB pad (a8_usbmap.h) */
+#define A8_USBMAP_SCREEN 1
+#include "a8_usbmap_impl.h"
 #endif

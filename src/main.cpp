@@ -30,6 +30,7 @@
 #include "a8_gamecfg.h"
 #include "a8_version.h"
 #include "vcs_host.h"
+#include "a8_usbmap.h"
 #include "ram_overlay.h"
 #ifdef A8_HEADLESS
 #include <hardware/structs/watchdog.h>
@@ -271,6 +272,7 @@ void setup() {
     pico_audio_set_volume_pct(vol >= 0 ? vol : 50);
     board_pins_load();                 /* audio / amp pins (Quad profile) */
     romfs_init();
+    a8_usbmap_load();                  /* the USB pads' button profiles (the SD card's /USBPADS.TXT) */
     XL_STEP("[boot] %lu ms  input (USB host)\r\n", (unsigned long)millis());
     a8_input_init();
     XL_STEP("[boot] %lu ms  display\r\n", (unsigned long)millis());

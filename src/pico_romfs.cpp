@@ -44,6 +44,21 @@ extern "C" bool romfs_on_card(void) { return true; }
 extern "C" FILE *romfs_fopen_stream(const char *path) { (void)path; return nullptr; }
 extern "C" void romfs_cache_reset(void) {}
 extern "C" bool romfs_card_delete(const char *path) { return SD.exists(path) && SD.remove(path); }
+extern "C" int romfs_card_read_text(const char *path, char *buf, int cap) {
+    File f = SD.open(path, FILE_READ);
+    if (!f) return -1;
+    const int n = f.read((uint8_t *)buf, cap);
+    f.close();
+    return n < 0 ? -1 : n;
+}
+extern "C" bool romfs_card_write_text(const char *path, const char *buf, int len) {
+    if (SD.exists(path)) SD.remove(path);
+    File f = SD.open(path, FILE_WRITE);
+    if (!f) return false;
+    const bool ok = f.write((const uint8_t *)buf, len) == (size_t)len;
+    f.close();
+    return ok;
+}
 
 #else
 /* ── Flash ROM drive backend (read-only FAT12/FAT16 over XIP) ───────────
@@ -685,6 +700,25 @@ extern "C" bool romfs_card_delete(const char *path) {
     Serial.printf("[romfs] delete %s: %s%c", p, ok ? "done" : "FAILED", 10);
     return ok;
 }
+/* (a file of our own at the card's root: not a game, never listed) */
+extern "C" int romfs_card_read_text(const char *path, char *buf, int cap) {
+    if (!sd_on) return -1;
+    File f = SD.open(path, FILE_READ);
+    if (!f) return -1;
+    const int n = f.read((uint8_t *)buf, cap);
+    f.close();
+    return n < 0 ? -1 : n;
+}
+extern "C" bool romfs_card_write_text(const char *path, const char *buf, int len) {
+    if (!sd_on) return false;
+    if (SD.exists(path)) SD.remove(path);
+    File f = SD.open(path, FILE_WRITE);
+    if (!f) return false;
+    const bool ok = f.write((const uint8_t *)buf, len) == (size_t)len;
+    f.close();
+    Serial.printf("[romfs] write %s (%d bytes): %s%c", path, len, ok ? "done" : "FAILED", 10);
+    return ok;
+}
 
 #ifdef A8_SD_FLASH_MAP
 /* The Duo XL (no PSRAM): the game picked from the card is copied, as it is,
@@ -871,6 +905,8 @@ extern "C" void romfs_cache_reset(void) {}
 extern "C" bool romfs_on_card(void) { return false; }
 extern "C" bool romfs_from_card(const char *path) { (void)path; return false; }
 extern "C" bool romfs_card_delete(const char *path) { (void)path; return false; }
+extern "C" int romfs_card_read_text(const char *path, char *buf, int cap) { (void)path; (void)buf; (void)cap; return -1; }
+extern "C" bool romfs_card_write_text(const char *path, const char *buf, int len) { (void)path; (void)buf; (void)len; return false; }
 #endif
 
 /* The card (A8_SD) if there's one, and the flash drive (USB ROM drive mode

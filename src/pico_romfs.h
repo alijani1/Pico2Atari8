@@ -71,6 +71,11 @@ void romfs_cache_reset(void);
 /* The game list's Game Settings > Delete file: the file off the SD card
  * (true: gone). The flash drive's are kept (it is written over USB only). */
 bool romfs_card_delete(const char *path);
+/* A small text file on the SD card (the USB pads' button profiles,
+ * a8_usbmap.cpp; 2026-12-18): read up to cap bytes (its length, -1: no
+ * card / no file), or written over whole (true: done). */
+int  romfs_card_read_text(const char *path, char *buf, int cap);
+bool romfs_card_write_text(const char *path, const char *buf, int len);
 /* The SD card's sectors as they are (A8_SD; USB drive mode, pico_drive.cpp):
  * open gives its size in 512-byte sectors (0: no card), then read / write
  * n sectors at lba, sync before the restart. */

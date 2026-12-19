@@ -41,6 +41,7 @@
 #include "a8_ctltest.h"
 #include "pico_audio.h"
 #include "pico_handoff.h"
+#include "a8_usbmap.h"                   /* Players > Set up a USB pad */
 #ifdef PICO_XL
 #include "xl_board.h"                    /* Yellow at start: the default screen mode */
 #endif
@@ -1067,7 +1068,14 @@ void a8_settings_screen(void) {
 void a8_settings_players_screen(void) {
     static const char *const SRC_NAMES[A8_SRCS] = { "Port 1", "Port 2", "Joy-Con + buttons", "USB pad 1", "USB pad 2" };
     static const char *const P_NAMES[5] = { "None", "Player 1", "Player 2", "Player 3", "Player 4" };
-    const int N = A8_SRCS + 1;                             /* + Back */
+    /* (+ Set up a USB pad - its buttons, a8_usbmap.h - where there are USB
+     * ports; + Back) */
+#ifdef A8_USBMAP
+    const int SETUP = A8_SRCS, BACK = A8_SRCS + 1;
+#else
+    const int SETUP = -1, BACK = A8_SRCS;
+#endif
+    const int N = BACK + 1;
     TFT_eSPI &tft = a8_tft();
 #ifdef PICO_TINY_SCREEN
     const int rh = 10, y0 = 10, tx = 2, font = 1, w = 160;
@@ -1081,7 +1089,8 @@ void a8_settings_players_screen(void) {
         tft.setTextFont(font);
         tft.setTextColor(COL_TEXT, bg);
         tft.setCursor(tx, y + (font == 1 ? 1 : (rh - 16) / 2 + 1));
-        if (i == A8_SRCS) { tft.print("Back"); return; }
+        if (i == BACK) { tft.print("Back"); return; }
+        if (i == SETUP) { tft.print("Set up a USB pad's buttons"); return; }
         tft.print(SRC_NAMES[i]);
         const int p = a8_settings_player(i);
         const char *v = P_NAMES[p + 1];
@@ -1127,7 +1136,16 @@ void a8_settings_players_screen(void) {
         if (pressed & A8M_UP)   sel = sel > 0 ? sel - 1 : N - 1;
         if (pressed & A8M_DOWN) sel = sel < N - 1 ? sel + 1 : 0;
         if (sel != old) { row(old, false); row(sel, true); }
-        if (sel == A8_SRCS && (pressed & A8M_OK)) break;
+        if (sel == BACK && (pressed & A8M_OK)) break;
+#ifdef A8_USBMAP
+        if (sel == SETUP && (pressed & A8M_OK)) {
+            while (a8_input_menu() & A8M_OK) delay(10);
+            a8_usbmap_screen();
+            screen(sel);
+            prev = 0xFF;
+            continue;
+        }
+#endif
         if (sel < A8_SRCS && (pressed & (A8M_LEFT | A8M_RIGHT | A8M_OK))) {
             /* None, 1 .. 4 in turn (the Joy-Con: 1 .. 4) */
             const int lo = sel == A8_SRC_BUILTIN ? 0 : -1, n = 4 - lo;
