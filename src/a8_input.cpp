@@ -1406,12 +1406,14 @@ static uint8_t menu_usb(uint8_t b) {
     /* (a pad with a profile, 2026-12-18: its FIRE - B's slot, the game's
      * fire - is OK here, not back, and its Green Green; HOME (MENU) backs
      * out. Before, FIRE did what HOME does.) */
+    /* (then as pads go - FIRE, Green, Yellow being the pad's A, B, X: FIRE
+     * OK, Green back, Yellow Game Settings; no row of its own for back) */
     auto menu_bits = [](int n, uint32_t v) -> uint32_t {
         if (!usbmap_of(n)) return v;
-        uint32_t o = v & ~(A8U_A | A8U_B | A8U_X);
-        if (v & A8U_B) o |= A8U_A;
-        if (v & A8U_A) o |= A8U_X;
-        return o;
+        uint32_t o = v & ~(A8U_A | A8U_B);
+        if (v & A8U_B) o |= A8U_A;                       /* FIRE: OK */
+        if (v & A8U_A) o |= A8U_B;                       /* Green: back */
+        return o;                                        /* (Yellow: X's, Game Settings) */
     };
     const uint32_t u2 = menu_bits(1, padb(1)) | usbmap_stick_dirs(1);
     /* (the pads' own buttons: the keyboard's fire keys share B's slot, and
