@@ -27,7 +27,10 @@ static const int BLE_PAD0 = USB_PADS_USB;  /* BT pad 1, 2 = usb_pads 2, 3 */
 /* Received bytes: the UART's interrupt into a ring (its FIFO is 32 bytes,
  * a pad's reports ~9 KB/s: polled once a frame it would overflow), read on
  * core 0 by ble_poll (usb_pads' core). */
-static volatile uint8_t ble_ring[2048];
+/* (512 bytes, not 2 KB: the Duo XL's heap is ~5 KB with HDMI and the LCD -
+ * 5 KB more of BLE buffers left the game list no room and it never drew,
+ * 2026-12-19. ~150 bytes come in a 60 Hz frame.) */
+static volatile uint8_t ble_ring[512];
 static volatile uint16_t ble_head = 0;
 static uint16_t ble_tail = 0;
 static void __isr ble_uart_irq(void) {
@@ -56,13 +59,17 @@ static struct {
         bool expecting;                    /* PAD_CONNECTED came: the map follows */
         bool mounted;
         uint16_t vid, pid, map_len;
-        uint8_t map[InputFrame::PAD_MAP_MAX];
-        uint8_t got[InputFrame::PAD_MAP_MAX / 64];   /* chunks received (a bit each) */
         uint32_t since;
         uint8_t rep[InputFrame::PAD_REPORT_MAX];
         int8_t rep_next;                   /* the next chunk expected, -1 none */
     } slot[InputFrame::MAX_CENTRAL_PADS];
 } ble;
+/* The report map being received: one buffer for both slots (only needed
+ * until the pad is mounted - usb_pads keeps its layout, not the map); a
+ * slot's map that comes while the other's is in it waits (RESEND later). */
+static uint8_t ble_map[InputFrame::PAD_MAP_MAX];
+static uint8_t ble_map_got[InputFrame::PAD_MAP_MAX / 64];   /* chunks received (a bit each) */
+static int8_t ble_map_slot = -1;                            /* whose map is in it, -1 none */
 
 static bool ble_fw_ok(void) { return ble.fw_major > 1 || (ble.fw_major == 1 && ble.fw_minor >= 32); }
 static bool ble_present(void) { return ble.status_ms && millis() - ble.status_ms < 2000; }
@@ -93,9 +100,14 @@ static void ble_start(void) {
     for (auto &s : ble.slot) s.rep_next = -1;
     ble.started = true;
     Serial.printf("[ble] link on UART1 (TX %d, RX %d)%c", A8_BLE_TX_PIN, A8_BLE_RX_PIN, 10);
+#ifdef PICO_XL
+    xl_dbg("[ble] link on UART1 (TX %d, RX %d), heap free %d\r\n", A8_BLE_TX_PIN, A8_BLE_RX_PIN,
+           rp2040.getFreeHeap());
+#endif
 }
 
 static void ble_unmount(int s) {
+    if (ble_map_slot == s) ble_map_slot = -1;
     if (ble.slot[s].mounted) usb_pads_ext_umount(BLE_PAD0 + s);
     ble.slot[s].mounted = false;
     ble.slot[s].expecting = false;
@@ -156,9 +168,11 @@ static void ble_frame(const InputFrame &f) {
                 sl.pid = (uint16_t)(f.data5 | (f.data6 << 8));
                 sl.map_len = (uint16_t)(f.data7 | (f.data8 << 8));
                 if (sl.map_len > InputFrame::PAD_MAP_MAX) sl.map_len = InputFrame::PAD_MAP_MAX;
-                memset(sl.got, 0, sizeof(sl.got));
-                sl.expecting = true;
                 sl.since = millis();
+                if (ble_map_slot >= 0 && ble_map_slot != s) break;   /* (the other's map is coming: later) */
+                ble_map_slot = (int8_t)s;
+                memset(ble_map_got, 0, sizeof(ble_map_got));
+                sl.expecting = true;
                 Serial.printf("[ble] pad %d connected: %04x:%04x, map %u bytes%c", s + 1, sl.vid, sl.pid,
                               sl.map_len, 10);
             }
@@ -189,17 +203,18 @@ static void ble_frame(const InputFrame &f) {
     }
     if (f.is_pad_map()) {
         const int s = f.data1;
-        if (s >= InputFrame::MAX_CENTRAL_PADS || !ble.slot[s].expecting) return;
+        if (s >= InputFrame::MAX_CENTRAL_PADS || !ble.slot[s].expecting || ble_map_slot != s) return;
         auto &sl = ble.slot[s];
         const int c = f.data2, ofs = c * 8;
         if (ofs >= sl.map_len) return;
         const uint8_t *p = &f.data3;
-        for (int i = 0; i < 8 && ofs + i < sl.map_len; i++) sl.map[ofs + i] = p[i];
-        sl.got[c >> 3] |= (uint8_t)(1u << (c & 7));
+        for (int i = 0; i < 8 && ofs + i < sl.map_len; i++) ble_map[ofs + i] = p[i];
+        ble_map_got[c >> 3] |= (uint8_t)(1u << (c & 7));
         const int chunks = (sl.map_len + 7) / 8;
-        for (int k = 0; k < chunks; k++) if (!(sl.got[k >> 3] & (1u << (k & 7)))) return;
+        for (int k = 0; k < chunks; k++) if (!(ble_map_got[k >> 3] & (1u << (k & 7)))) return;
         sl.expecting = false;
-        sl.mounted = usb_pads_ext_mount(BLE_PAD0 + s, sl.vid, sl.pid, sl.map, sl.map_len);
+        ble_map_slot = -1;
+        sl.mounted = usb_pads_ext_mount(BLE_PAD0 + s, sl.vid, sl.pid, ble_map, sl.map_len);
         return;
     }
     if (f.is_pad_report()) {
