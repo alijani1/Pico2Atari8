@@ -33,10 +33,16 @@ static const int BLE_PAD0 = USB_PADS_USB;  /* BT pad 1, 2 = usb_pads 2, 3 */
 static volatile uint8_t ble_ring[512];
 static volatile uint16_t ble_head = 0;
 static uint16_t ble_tail = 0;
+static volatile uint32_t ble_overflows = 0, ble_rx_errors = 0;   /* (debug counts) */
+static uint32_t ble_frames_ok = 0, ble_frames_bad = 0;
 static void __isr ble_uart_irq(void) {
     while (uart_is_readable(A8_BLE_UART)) {
-        ble_ring[ble_head] = (uint8_t)uart_getc(A8_BLE_UART);
-        ble_head = (uint16_t)((ble_head + 1) & (sizeof(ble_ring) - 1));
+        const uint32_t dr = uart_get_hw(A8_BLE_UART)->dr;   /* (bits 8-11: framing, parity, break, overrun) */
+        if (dr & 0xF00) ble_rx_errors++;
+        const uint16_t nx = (uint16_t)((ble_head + 1) & (sizeof(ble_ring) - 1));
+        if (nx == ble_tail) { ble_overflows++; continue; }
+        ble_ring[ble_head] = (uint8_t)dr;
+        ble_head = nx;
     }
 }
 
@@ -52,7 +58,6 @@ static struct {
     uint32_t central_sent_ms, keepalive_ms;
     BleBond bond[InputFrame::MAX_CENTRAL_BONDS];
     int nbonds;                            /* -1: not known yet */
-    BleResult res[12];
     int pair_result;                       /* PAIR_*, -1: none yet */
     /* a pad slot: its map being received, then mounted */
     struct {
@@ -67,9 +72,37 @@ static struct {
 /* The report map being received: one buffer for both slots (only needed
  * until the pad is mounted - usb_pads keeps its layout, not the map); a
  * slot's map that comes while the other's is in it waits (RESEND later). */
-static uint8_t ble_map[InputFrame::PAD_MAP_MAX];
+/* (Borrowed, not kept - the Duo XL's heap was ~2 KB with a static 1 KB
+ * here, games and saves failed, 2026-12-19: in the menus the screen
+ * buffer's idle part (a8_input.h a8_menu_scratch), in a game the map's own
+ * size from the heap (none to spare: it waits, RESEND later). Given back
+ * once the pad is mounted.) */
+static uint8_t *ble_map = nullptr;
+static bool ble_map_heap = false;                           /* (malloc'd: free it) */
 static uint8_t ble_map_got[InputFrame::PAD_MAP_MAX / 64];   /* chunks received (a bit each) */
 static int8_t ble_map_slot = -1;                            /* whose map is in it, -1 none */
+/* The pairing scan's list: only while the pairing screen is up (the same
+ * way: the menus' scratch, or the heap). nullptr: the results are ignored. */
+static const int BLE_RES_N = 12;
+static BleResult *ble_res = nullptr;
+
+/* A buffer for now: the menus' scratch at `at`, else len bytes of the heap
+ * (*heap: free it). nullptr: none. */
+static uint8_t *ble_borrow(size_t at, size_t len, bool *heap) {
+#ifdef PICO_XL
+    uint8_t *p = a8_menu_scratch(at, len);
+    if (p) { *heap = false; return p; }
+#else
+    (void)at;
+#endif
+    *heap = true;
+    return (uint8_t *)malloc(len);
+}
+static void ble_map_release(void) {
+    if (ble_map && ble_map_heap) free(ble_map);
+    ble_map = nullptr;
+    ble_map_slot = -1;
+}
 
 static bool ble_fw_ok(void) { return ble.fw_major > 1 || (ble.fw_major == 1 && ble.fw_minor >= 32); }
 static bool ble_present(void) { return ble.status_ms && millis() - ble.status_ms < 2000; }
@@ -107,7 +140,7 @@ static void ble_start(void) {
 }
 
 static void ble_unmount(int s) {
-    if (ble_map_slot == s) ble_map_slot = -1;
+    if (ble_map_slot == s) ble_map_release();
     if (ble.slot[s].mounted) usb_pads_ext_umount(BLE_PAD0 + s);
     ble.slot[s].mounted = false;
     ble.slot[s].expecting = false;
@@ -125,13 +158,23 @@ static void ble_name_chunk(char *name, const InputFrame &f) {
 static void ble_frame(const InputFrame &f) {
     if (f.is_power_status()) {
         const bool was = ble_present();
-        ble.status_ms = millis() | 1;
+        /* (never 0, and never ahead of millis(): "| 1" was 1 ms ahead at
+         * an even millis() - now - status_ms wrapped to ~4e9, half the
+         * reports counted as 2 s old: "not answering", pads unmounted) */
+        ble.status_ms = millis();
+        if (!ble.status_ms) ble.status_ms = 1;
         ble.fw_major = f.get_fw_major();
         ble.fw_minor = f.get_fw_minor();
         const uint8_t old = ble.cflags;
         ble.cflags = f.get_central_flags();
         if (!was) Serial.printf("[ble] bridge %u.%02u%s%c", ble.fw_major, ble.fw_minor,
                                 ble_fw_ok() ? "" : " (BLE pads need 1.32)", 10);
+#ifdef PICO_XL
+        if (!was) xl_dbg("[ble] bridge %u.%02u answering, flags %02x\r\n", ble.fw_major, ble.fw_minor,
+                         f.get_central_flags());
+        if ((old ^ f.get_central_flags()) & InputFrame::CENTRAL_FLAG_ON)
+            xl_dbg("[ble] central mode %s\r\n", (f.get_central_flags() & InputFrame::CENTRAL_FLAG_ON) ? "on" : "off");
+#endif
         if ((old & InputFrame::CENTRAL_FLAG_ON) && !(ble.cflags & InputFrame::CENTRAL_FLAG_ON)) {
             Serial.printf("[ble] bridge left central mode%c", 10);
             for (int s = 0; s < InputFrame::MAX_CENTRAL_PADS; s++) ble_unmount(s);
@@ -144,8 +187,8 @@ static void ble_frame(const InputFrame &f) {
     if (f.is_pad_info()) {
         switch (f.data1) {
         case InputFrame::PAD_SCAN_RESULT:
-            if (f.data2 < 12) {
-                BleResult &r = ble.res[f.data2];
+            if (ble_res && f.data2 < BLE_RES_N) {
+                BleResult &r = ble_res[f.data2];
                 if (!r.on || memcmp(r.addr, &f.data3, 6)) { memset(&r, 0, sizeof(r)); memcpy(r.addr, &f.data3, 6); }
                 r.on = true;
                 r.rssi = (int8_t)f.data9;
@@ -155,8 +198,8 @@ static void ble_frame(const InputFrame &f) {
             if (f.data2 & InputFrame::NAME_IDX_BOND) {
                 const int b = f.data2 & 0x7F;
                 if (b < InputFrame::MAX_CENTRAL_BONDS) ble_name_chunk(ble.bond[b].name, f);
-            } else if (f.data2 < 12) {
-                ble_name_chunk(ble.res[f.data2].name, f);
+            } else if (ble_res && f.data2 < BLE_RES_N) {
+                ble_name_chunk(ble_res[f.data2].name, f);
             }
             break;
         case InputFrame::PAD_CONNECTED:
@@ -170,6 +213,9 @@ static void ble_frame(const InputFrame &f) {
                 if (sl.map_len > InputFrame::PAD_MAP_MAX) sl.map_len = InputFrame::PAD_MAP_MAX;
                 sl.since = millis();
                 if (ble_map_slot >= 0 && ble_map_slot != s) break;   /* (the other's map is coming: later) */
+                ble_map_release();
+                ble_map = ble_borrow(A8_SCRATCH_BLE_MAP, sl.map_len ? sl.map_len : 1, &ble_map_heap);
+                if (!ble_map) break;                                 /* (no room now: RESEND later) */
                 ble_map_slot = (int8_t)s;
                 memset(ble_map_got, 0, sizeof(ble_map_got));
                 sl.expecting = true;
@@ -197,13 +243,38 @@ static void ble_frame(const InputFrame &f) {
             break;
         case InputFrame::PAD_PAIR_RESULT:
             ble.pair_result = f.data2;
+            Serial.printf("[ble] pair result %u%c", f.data2, 10);
+#ifdef PICO_XL
+            xl_dbg("[ble] pair result %u\r\n", f.data2);
+#endif
             break;
+#if XL_DEBUG_UART
+        case InputFrame::PAD_LOG: {          /* the C3's log (bridge 1.33+), a line at a time (debug builds) */
+            static char line[100];
+            static int n = 0;
+            const uint8_t *p = &f.data3;
+            for (int i = 0; i < f.data2 && i < 8; i++) {
+                const char ch = (char)p[i];
+                if (ch != '\n') {
+                    if (n < (int)sizeof(line) - 1) line[n++] = ch;
+                    continue;
+                }
+                line[n] = 0;
+                n = 0;
+                Serial.printf("[c3] %s%c", line, 10);
+#ifdef PICO_XL
+                xl_dbg("[c3] %s\r\n", line);
+#endif
+            }
+            break;
+        }
+#endif
         }
         return;
     }
     if (f.is_pad_map()) {
         const int s = f.data1;
-        if (s >= InputFrame::MAX_CENTRAL_PADS || !ble.slot[s].expecting || ble_map_slot != s) return;
+        if (s >= InputFrame::MAX_CENTRAL_PADS || !ble.slot[s].expecting || ble_map_slot != s || !ble_map) return;
         auto &sl = ble.slot[s];
         const int c = f.data2, ofs = c * 8;
         if (ofs >= sl.map_len) return;
@@ -213,8 +284,8 @@ static void ble_frame(const InputFrame &f) {
         const int chunks = (sl.map_len + 7) / 8;
         for (int k = 0; k < chunks; k++) if (!(ble_map_got[k >> 3] & (1u << (k & 7)))) return;
         sl.expecting = false;
-        ble_map_slot = -1;
         sl.mounted = usb_pads_ext_mount(BLE_PAD0 + s, sl.vid, sl.pid, ble_map, sl.map_len);
+        ble_map_release();
         return;
     }
     if (f.is_pad_report()) {
@@ -237,6 +308,14 @@ static void ble_frame(const InputFrame &f) {
 static void ble_poll(void) {
     if (!ble.started) ble_start();
     if (clock_get_hz(clk_peri) != ble.peri_hz) ble_uart_setup();   /* (the clocks changed: the divisor) */
+#ifdef PICO_XL
+    /* a map half in the menus' scratch when a game was picked: the buffer is
+     * the game's now - that map again later, from the heap */
+    if (ble_map && !ble_map_heap && !a8_menu_scratch(A8_SCRATCH_BLE_MAP, 1)) {
+        if (ble_map_slot >= 0) ble.slot[ble_map_slot].expecting = false;
+        ble_map_release();
+    }
+#endif
     static uint8_t buf[InputFrame::FRAME_SIZE];
     static uint8_t pos = 0;
     while (ble_tail != ble_head) {
@@ -245,12 +324,28 @@ static void ble_poll(void) {
         if (pos == 0 && b != InputFrame::FRAME_SYNC) continue;
         buf[pos++] = b;
         if (pos < InputFrame::FRAME_SIZE) continue;
-        pos = 0;
         InputFrame f;
-        if (InputFrame::parse(buf, InputFrame::FRAME_SIZE, f)) ble_frame(f);
+        if (InputFrame::parse(buf, InputFrame::FRAME_SIZE, f)) {
+            pos = 0;
+            ble_frames_ok++;
+            ble_frame(f);
+            continue;
+        }
+        /* bad (a byte lost, or a sync byte in a frame's data): the next sync
+         * in what we have is where a frame may start - not 13 bytes on */
+        ble_frames_bad++;
+        int k = 1;
+        while (k < InputFrame::FRAME_SIZE && buf[k] != InputFrame::FRAME_SYNC) k++;
+        pos = (uint8_t)(InputFrame::FRAME_SIZE - k);
+        memmove(buf, buf + k, pos);
     }
     const uint32_t now = millis();
     if (ble.status_ms && now - ble.status_ms > 2000) {      /* the bridge stopped answering */
+#ifdef PICO_XL
+        xl_dbg("[ble] bridge stopped answering: no status for %lu ms (frames %lu ok, %lu bad; rx errors %lu, ring full %lu)\r\n",
+               (unsigned long)(now - ble.status_ms), (unsigned long)ble_frames_ok, (unsigned long)ble_frames_bad,
+               (unsigned long)ble_rx_errors, (unsigned long)ble_overflows);
+#endif
         for (int s = 0; s < InputFrame::MAX_CENTRAL_PADS; s++) ble_unmount(s);
         ble.status_ms = 0;
         ble.cflags = 0;
@@ -260,8 +355,11 @@ static void ble_poll(void) {
     /* central mode: asked for (it restarts into it, ~1 s), then kept */
     if (!(ble.cflags & InputFrame::CENTRAL_FLAG_ON)) {
         if (!ble.central_sent_ms || now - ble.central_sent_ms > 3000) {
-            ble.central_sent_ms = now | 1;
+            ble.central_sent_ms = now ? now : 1;
             Serial.printf("[ble] central mode%c", 10);
+#ifdef PICO_XL
+            xl_dbg("[ble] asking for central mode\r\n");
+#endif
             ble_send_cmd(InputFrame::BLE_CMD_CENTRAL, 1);
         }
         return;
@@ -353,13 +451,13 @@ static const char *ble_state_text(void) {
     return "";
 }
 
-static void ble_pair_screen(void) {
+static void ble_pair_screen_run(void) {
     ble_title("PAIR A BLUETOOTH PAD");
     ble_line(30, TFT_CYAN, "Put the pad in pairing mode:");
     ble_hint("Xbox: hold the pair button. 8BitDo: its BLE mode.",
              "OK: pair the one picked    MENU / back: back");
     ble_send_cmd(InputFrame::BLE_CMD_SCAN, 1);
-    for (auto &r : ble.res) r.on = false;
+    for (int i = 0; i < BLE_RES_N; i++) ble_res[i].on = false;
     int sel = 0;
     uint8_t prev = 0xFF;
     uint32_t drawn = 0;
@@ -369,7 +467,7 @@ static void ble_pair_screen(void) {
         prev = b;
         int n = 0;
         int idx[8];
-        for (int i = 0; i < 12 && n < 8; i++) if (ble.res[i].on) idx[n++] = i;
+        for (int i = 0; i < BLE_RES_N && n < 8; i++) if (ble_res[i].on) idx[n++] = i;
         if (pressed & A8M_UP)   sel = sel > 0 ? sel - 1 : (n ? n - 1 : 0);
         if (pressed & A8M_DOWN) sel = sel < n - 1 ? sel + 1 : 0;
         if (sel >= n) sel = n ? n - 1 : 0;
@@ -380,7 +478,7 @@ static void ble_pair_screen(void) {
             for (int i = 0; i < 8; i++) {
                 char row[40];
                 if (i < n) {
-                    const BleResult &r = ble.res[idx[i]];
+                    const BleResult &r = ble_res[idx[i]];
                     char nm[24];
                     if (r.name[0]) snprintf(nm, sizeof(nm), "%s", r.name);
                     else snprintf(nm, sizeof(nm), "%02X:%02X:%02X:%02X:%02X:%02X", r.addr[5], r.addr[4], r.addr[3],
@@ -399,7 +497,7 @@ static void ble_pair_screen(void) {
             }
         }
         if (n && (pressed & A8M_OK)) {
-            const BleResult r = ble.res[idx[sel]];
+            const BleResult r = ble_res[idx[sel]];
             char t[48];
             snprintf(t, sizeof(t), "Pairing %s...", r.name[0] ? r.name : "the pad");
             ble_line(30, TFT_YELLOW, t);
@@ -424,6 +522,24 @@ static void ble_pair_screen(void) {
     }
     ble_send_cmd(InputFrame::BLE_CMD_SCAN, 0);
     while (a8_input_menu() & (A8M_BACK | A8M_OK)) delay(10);
+}
+
+/* (the scan's list only while this screen is up: ble_res above) */
+static_assert(12 * sizeof(BleResult) <= A8_SCRATCH_END - A8_SCRATCH_BLE_RES, "the scan's list: its scratch");
+static void ble_pair_screen(void) {
+    bool heap;
+    BleResult *r = (BleResult *)ble_borrow(A8_SCRATCH_BLE_RES, BLE_RES_N * sizeof(BleResult), &heap);
+    if (!r) {
+        ble_title("PAIR A BLUETOOTH PAD");
+        ble_line(30, TFT_RED, "Not enough memory free: try from the game list.");
+        for (uint32_t t = millis(); millis() - t < 2500; ) { a8_input_menu(); delay(10); }
+        return;
+    }
+    memset(r, 0, BLE_RES_N * sizeof(BleResult));
+    ble_res = r;
+    ble_pair_screen_run();
+    ble_res = nullptr;
+    if (heap) free(r);
 }
 
 void a8_ble_screen(void) {

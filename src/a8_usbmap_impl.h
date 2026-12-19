@@ -132,7 +132,16 @@ void a8_usbmap_load(void) {
 
 /* every profile onto the card (false: no card - kept until power-off) */
 static bool usbmap_save(void) {
+#ifdef PICO_XL
+    /* (the menus' scratch, not 2 KB of the heap: ~2 KB was left there - "No
+     * SD card" with a card in, 2026-12-19; in a game, the heap) */
+    char *buf = (char *)a8_menu_scratch(A8_SCRATCH_USBMAP, 2048);
+    const bool heap = !buf;
+    if (heap) buf = (char *)malloc(2048);
+#else
     char *buf = (char *)malloc(2048);
+    const bool heap = true;
+#endif
     if (!buf) return false;
     int len = 0;
     for (int i = 0; i < usbmap_n && len < 1800; i++) {
@@ -145,7 +154,7 @@ static bool usbmap_save(void) {
         len += snprintf(buf + len, 2048 - len, "\r\n");
     }
     const bool ok = romfs_card_write_text(USBMAP_PATH, buf, len);
-    free(buf);
+    if (heap) free(buf);
     return ok;
 }
 #endif

@@ -23,6 +23,9 @@
 #include <string.h>
 #include "a8_platform.h"
 #include "hardware/exception.h"
+#ifdef PICO_XL
+#include "xl_board.h"                    /* xl_dbg: the debug UART */
+#endif
 
 extern "C" {
 int __wrap_printf(const char *fmt, ...);
@@ -77,6 +80,10 @@ extern "C" void __wrap_exit(int code) {
     for (;;) {
         Serial.printf("[a8] exit(%d) during %s - heap free %d bytes\n",
                       code, (const char *)a8_stage, rp2040.getFreeHeap());
+#ifdef PICO_XL
+        xl_dbg("[a8] exit(%d) during %s - heap free %d bytes\r\n",
+               code, (const char *)a8_stage, rp2040.getFreeHeap());
+#endif
         delay(2000);
     }
 }

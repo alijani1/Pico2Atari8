@@ -56,6 +56,20 @@ static volatile bool g_heartbeat = false;
 static volatile uint32_t g_frames = 0;
 volatile const char *a8_stage = "menu";
 
+#ifdef PICO_XL
+extern "C" uint8_t *a8_screen_scratch(size_t *size);    /* a8_platform.c */
+/* a8_input.h: the screen buffer's idle part, while the menus are up */
+static volatile bool menu_scratch_ok = false;
+uint8_t *a8_menu_scratch(size_t at, size_t len) {
+    static_assert(A8_SCRATCH_END <= 36864, "the menus' scratch must stay below the game list");
+    if (!menu_scratch_ok || at < A8_SCRATCH_USBMAP || at + len > A8_SCRATCH_END) return nullptr;
+    size_t cap;
+    return a8_screen_scratch(&cap) + at;
+}
+#else
+static bool menu_scratch_ok = false;    /* (unused) */
+#endif
+
 /* atari800's Log_print and our own debug lines. */
 extern "C" void a8_log_write(const char *line) {
     Serial.printf("[a8] %s\n", line);
@@ -301,7 +315,9 @@ void setup() {
     const char *path = headless_pick();
 #else
     pico_audio_menu_sound(A8_SAMPLE_RATE, 1);   /* the menus' sound: beeps, music (pico_audio.cpp) */
+    menu_scratch_ok = true;
     const char *path = a8_menu_pick();
+    menu_scratch_ok = false;            /* (a8_input.h a8_menu_scratch: the game's from here) */
     pico_audio_menu_sound(0, 0);
     romfs_cache_reset();               /* (the SD card: the list's zips out of PSRAM) */
 #endif
@@ -393,6 +409,7 @@ void setup() {
 
     for (uint32_t i = 0; i < EMU_STACK_WORDS; i++) emu_stack[i] = STACK_FILL;
     Serial.printf("[a8] heap free %d bytes before start\n", rp2040.getFreeHeap());
+    XL_STEP("[a8] heap free %d bytes before start\r\n", rp2040.getFreeHeap());
     g_heartbeat = true;
 #ifdef A8_VCS
     if (start_as_2600) {
@@ -407,6 +424,7 @@ void setup() {
     }
     Serial.printf("[a8] started, emulator stack %lu bytes used, heap free %d bytes\n",
                   (unsigned long)emu_stack_used(), rp2040.getFreeHeap());
+    XL_STEP("[a8] started, heap free %d bytes\r\n", rp2040.getFreeHeap());
     a8_display_set_fps(a8_settings.fps);
     a8_display_start();
     pico_audio_amp_on();

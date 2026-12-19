@@ -70,6 +70,20 @@ struct A8UsbDiag {
 };
 void    a8_input_usb_diag(A8UsbDiag *d);
 #endif
+#ifdef PICO_XL
+/* A part of the Atari screen buffer that is idle while the game list and
+ * its settings are up (a8_menu_pick), for buffers the menus need now and
+ * then - not the heap, ~2 KB is left there on the Duo XL with HDMI, the LCD
+ * and the BT pads (2026-12-19). nullptr once a game is picked (a zip's
+ * unpacking and the game use the buffer then). In the buffer: the card's
+ * sector and ROM paths (0-8 KB), the scan's zip directory (8-24.6 KB), the
+ * game list (39 KB on); these between. */
+static const size_t A8_SCRATCH_USBMAP  = 25600;   /* a8_usbmap: the profiles' text (2 KB) */
+static const size_t A8_SCRATCH_BLE_MAP = 27648;   /* a8_ble: a pad's report map (1 KB) */
+static const size_t A8_SCRATCH_BLE_RES = 28672;   /* a8_ble: the pairing scan's list (512 bytes) */
+static const size_t A8_SCRATCH_END     = 29184;
+uint8_t *a8_menu_scratch(size_t at, size_t len);
+#endif
 uint8_t a8_input_port_dirs(int n, bool *fire);
 int     a8_input_num_ports(void);
 /* The Duo Ultimate's 5-way (A8_UP ... directions; *press = its press);
