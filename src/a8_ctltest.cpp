@@ -230,8 +230,14 @@ static void draw_usb(int y) {
         if (lamps_same) continue;
         int x = 4;
         if (d.mapped[n]) {                               /* its profile: the unit's names */
+#ifdef A8_GREEN_FIRE
+            /* (FIRE the Green, the second Red - it still said GRN, 2026-12-19) */
+            static const char *const M[13] = { "U", "D", "L", "R", "FIRE", "RED", "YEL", "BLU", "L1", "R1",
+                                               "SEL", "STA", "HOME" };
+#else
             static const char *const M[13] = { "U", "D", "L", "R", "FIRE", "GRN", "YEL", "BLU", "L1", "R1",
                                                "SEL", "STA", "HOME" };
+#endif
             static const uint32_t B[13] = { A8U_UP, A8U_DOWN, A8U_LEFT, A8U_RIGHT, A8U_B, A8U_A, A8U_X, A8U_Y,
                                             A8U_L, A8U_R, A8U_SELECT, A8U_START, A8U_MENU };
             for (int i = 0; i < 13; i++) {

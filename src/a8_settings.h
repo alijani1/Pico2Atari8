@@ -101,6 +101,11 @@ void a8_settings_set_player(int src, int player);
  * with two pads' reports (the Duo XL as a BT pad) as BT pad 1 and 2 - on;
  * off: its first pad only, the other BT slot free for another pad. */
 bool a8_settings_bt_multi(void);
+/* Settings > List style (2026-12-19, A8_UI_FONTS builds): the game list as
+ * 5 two-line rows (0, the default) or 3 cards - the game before, the one
+ * picked (large), the one after (1). Saved with the settings. */
+enum { A8_LIST_ROWS = 0, A8_LIST_CARDS = 1 };
+int a8_settings_list_style(void);
 void a8_settings_set_bt_multi(bool on);
 int  a8_settings_player_of(int src);              /* this game's: its preset applied */
 int  a8_settings_game_players(void);              /* A8_PLAYERS_* */
@@ -120,6 +125,12 @@ void a8_settings_tab_change(int i, int dir);
 void a8_settings_tab_done(int i, bool fire);      /* editing ended (FIRE: Screen mode tries the one picked) */
 const char *a8_settings_tab_hint(int i, bool editing);
 bool a8_settings_path_fav(const char *path);
+/* The game list's icons (2026-12-19): A8_GI_CUSTOM - its own Game Settings
+ * saved -, and A8_GI_TYPE: the controller its Thumbstick is set to
+ * (A8_GI_NONE: not set - a 2600 game's database, else a joystick). */
+enum { A8_GI_NONE = 0, A8_GI_STICK = 1, A8_GI_PADDLE = 2, A8_GI_DRIVING = 3, A8_GI_TRAK = 4,
+       A8_GI_TYPE = 0x07, A8_GI_CUSTOM = 0x80 };
+uint8_t a8_settings_path_info(const char *path);
 void a8_settings_set_game_stick_off(bool on);
 void a8_settings_save_game(void);              /* ... the game ends (if it changed) */
 

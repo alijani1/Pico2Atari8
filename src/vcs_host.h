@@ -20,6 +20,9 @@ int  vcs_db_stick(const char *path);
 void vcs_game_start(const char *path);   /* core 0, the emulator's stack */
 void vcs_game_frame(void);               /* one frame (controls read first) */
 bool vcs_running(void);
+/* a 2600 game running, and its port (0 left, 1 right) a driving controller:
+ * the database's, or (the left) Game Settings > Thumbstick: Driving */
+bool vcs_port_driving(int port);
 uint32_t vcs_frames(void);
 uint16_t vcs_pc(void);
 /* The console's switches (the on-screen keyboard's 2600 keys): a difficulty
@@ -30,6 +33,7 @@ int  vcs_color(void);
 void vcs_toggle_color(void);
 #else
 static inline bool vcs_running(void) { return false; }
+static inline bool vcs_port_driving(int port) { (void)port; return false; }
 static inline int  vcs_db_stick(const char *path) { (void)path; return 0; }
 static inline int  vcs_difficulty_b(int which) { (void)which; return 1; }
 static inline int  vcs_color(void) { return 1; }

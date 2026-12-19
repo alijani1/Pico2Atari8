@@ -185,6 +185,8 @@ static uint8_t usbmap_unit(void) {
     const uint8_t jc = joycon_read(nullptr, nullptr, 70, 50);
     if ((jc & A8_UP) || hw_low(PIN_SIDE_UP)) b |= A8M_UP;
     if ((jc & A8_DOWN) || hw_low(PIN_SIDE_DOWN)) b |= A8M_DOWN;
+    if (jc & A8_LEFT) b |= A8M_LEFT;                 /* (Save / Reset / Cancel) */
+    if (jc & A8_RIGHT) b |= A8M_RIGHT;
     return b;
 }
 
@@ -211,7 +213,7 @@ static bool usbmap_pad_idle(const PadNow &p) { return !p.num && !p.hat && !p.lst
  * Cancel side by side (2026-12-18: the pad's own stick / D-pad moves
  * between them once it steers, its FIRE presses Save or Cancel) */
 static const int UM_ROWS = 1 + UF_COUNT;
-static const int UM_SAVE = UM_ROWS, UM_CANCEL = UM_ROWS + 1;
+static const int UM_SAVE = UM_ROWS, UM_RESET = UM_ROWS + 1, UM_CANCEL = UM_ROWS + 2;   /* (Reset: 2026-12-19) */
 static const int UM_Y0 = 54, UM_RH = 15;
 
 static void usbmap_value(const UsbProfile &u, int row, char *t, size_t cap) {
@@ -257,15 +259,17 @@ static void usbmap_row(const UsbProfile &u, int row, bool cur, bool flash_on) {
     tft.print(t);
 }
 
-/* the two buttons at the bottom */
-static void usbmap_buttons(int row) {
+/* the buttons at the bottom: Save, Reset (to the default buttons - this
+ * pad's profile deleted; grey with none), Cancel */
+static void usbmap_buttons(int row, bool has_profile) {
     TFT_eSPI &tft = a8_tft();
     const int y = UM_Y0 + UM_ROWS * UM_RH + 4;
-    static const char *const T[2] = { "Save", "Cancel" };
-    for (int b = 0; b < 2; b++) {
-        const int x = b ? 172 : 28, w = 120;
+    static const char *const T[3] = { "Save", "Reset", "Cancel" };
+    static const uint16_t FG[3] = { TFT_GREEN, TFT_YELLOW, TFT_RED };
+    for (int b = 0; b < 3; b++) {
+        const int x = 12 + b * 104, w = 88;
         const bool cur = row == UM_SAVE + b;
-        const uint16_t fg = b ? TFT_RED : TFT_GREEN, bg = cur ? fg : TFT_BLACK;
+        const uint16_t fg = (b == 1 && !has_profile) ? TFT_DARKGREY : FG[b], bg = cur ? fg : TFT_BLACK;
         tft.fillRoundRect(x, y, w, 20, 4, bg);
         tft.drawRoundRect(x, y, w, 20, 4, fg);
         tft.setTextFont(2);
@@ -350,9 +354,10 @@ void a8_usbmap_screen_pad(int pad) {
     bool flash[UM_ROWS] = {};
     int row = 0, sub = 0;                    /* sub: Directions by buttons - 1 down, 2 left, 3 right */
     usbmap_frame(pad, vid, pid);
+    bool reset_armed = false;                /* Reset pressed once: FIRE again does it */
     auto rows = [&](bool flash_on) {
         for (int r = 0; r < UM_ROWS; r++) usbmap_row(u, r, r == row, flash[r] && flash_on);
-        usbmap_buttons(row);
+        usbmap_buttons(row, had >= 0);
     };
     auto prompt = [&]() {
 #ifdef A8_GREEN_FIRE
@@ -366,6 +371,9 @@ void a8_usbmap_screen_pad(int pad) {
         static const char *const D[4] = { "UP", "DOWN", "LEFT", "RIGHT" };
         char t[64];
         if (row == UM_SAVE) snprintf(t, sizeof(t), "FIRE: save this pad's buttons");
+        else if (row == UM_RESET && had < 0) snprintf(t, sizeof(t), "No profile: its buttons are the default");
+        else if (row == UM_RESET && reset_armed) snprintf(t, sizeof(t), "FIRE again: delete its profile (no undo)");
+        else if (row == UM_RESET) snprintf(t, sizeof(t), "FIRE: back to the default buttons");
         else if (row == UM_CANCEL) snprintf(t, sizeof(t), "FIRE: leave, nothing changed");
         else if (row == 0 && sub == 0) snprintf(t, sizeof(t), "Push UP on the D-pad or stick to steer with");
         else if (row == 0) snprintf(t, sizeof(t), "Press the button for %s", D[sub]);
@@ -430,6 +438,11 @@ void a8_usbmap_screen_pad(int pad) {
         if (press & A8M_BACK) { while (usbmap_unit()) delay(10); return; }   /* (nothing kept) */
         if (press & A8M_GREEN) { save = true; break; }
         if (press & (A8M_UP | A8M_DOWN)) move((press & A8M_UP) ? -1 : 1);
+        if ((press & (A8M_LEFT | A8M_RIGHT)) && row >= UM_SAVE) {             /* along the buttons */
+            row += (press & A8M_LEFT) ? -1 : 1;
+            if (row < UM_SAVE) row = UM_SAVE;
+            if (row > UM_CANCEL) row = UM_CANCEL;
+        }
         if (press & A8M_OK) {
             if (row >= UM_SAVE) go = true;
             else if (row == 0) {                                             /* skip: none */
@@ -450,7 +463,11 @@ void a8_usbmap_screen_pad(int pad) {
             const uint32_t np = nav & ~nav_was;
             if (np & A8U_UP) move(-1);
             else if (np & A8U_DOWN) move(1);
-            else if ((np & (A8U_LEFT | A8U_RIGHT)) && row >= UM_SAVE) row = (np & A8U_LEFT) ? UM_SAVE : UM_CANCEL;
+            else if ((np & (A8U_LEFT | A8U_RIGHT)) && row >= UM_SAVE) {           /* along the buttons */
+                row += (np & A8U_LEFT) ? -1 : 1;
+                if (row < UM_SAVE) row = UM_SAVE;
+                if (row > UM_CANCEL) row = UM_CANCEL;
+            }
             if (row >= UM_SAVE && fire && !fire_was) go = true;
         }
         nav_was = nav;
@@ -490,6 +507,23 @@ void a8_usbmap_screen_pad(int pad) {
             /* (the press that answered isn't also a move or FIRE on the next row) */
             nav_was = 0xFFFFFFFFu;
             fire_was = true;
+        }
+        if (row != UM_RESET) reset_armed = false;
+        if (go && row == UM_RESET) {
+            go = false;
+            if (had >= 0 && !reset_armed) { reset_armed = true; changed = true; }
+            else if (had >= 0) {
+                /* this pad's line off the card: its buttons by their HID
+                 * numbers again (button 1 FIRE, 2 the second, ...) */
+                for (int j = had; j + 1 < usbmap_n; j++) usbmap[j] = usbmap[j + 1];
+                usbmap_n--;
+                const bool saved = usbmap_save();
+                usbmap_prompt(saved ? "Back to the default buttons." : "No SD card: until power-off.");
+                for (uint32_t t0 = millis(); millis() - t0 < 1500; ) { a8_input_menu(); delay(10); }
+                while (usbmap_unit()) delay(10);
+                for (uint32_t t0 = millis(); !usbmap_pad_idle(usbmap_pad_now(pad)) && millis() - t0 < 2000; ) { a8_input_menu(); delay(10); }
+                return;
+            }
         }
         if (go) {
             if (row == UM_CANCEL) { while (usbmap_unit()) delay(10); return; }

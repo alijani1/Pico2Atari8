@@ -27,8 +27,15 @@
 #include "a8_platform.h"
 #include "vcs_host.h"
 #include "pico_audio.h"
+#include "a8_ui_font.h"
 #ifdef PICO_XL
 #include "xl_board.h"                    /* xl_dbg: the debug UART */
+#endif
+/* (Inter's fonts: unloaded after drawing - a8_ui_font.h; nothing otherwise) */
+#ifdef A8_UI_FONTS
+#define UF_END() a8_uf_end()
+#else
+#define UF_END() do {} while (0)
 #endif
 
 #ifdef PICO_XL
@@ -40,9 +47,11 @@ static const int MAX_GAMES = 300;      /* + the Settings and ROM drive rows */
 static const int MAX_GAMES = 128;      /* + the Settings and ROM drive rows */
 #endif
 #ifdef A8_SD
-struct Game { char path[128]; char name[40]; bool osb; char kind[5]; bool fav; };   /* (a card's long names) */
+/* (info: its icons - a8_settings_path_info -, db: a 2600 game's database
+ * Thumbstick, 0xFF not looked up yet: both 2026-12-19) */
+struct Game { char path[128]; char name[40]; bool osb; char kind[5]; bool fav; uint8_t info, db; };   /* (a card's long names) */
 #else
-struct Game { char path[48]; char name[40]; bool osb; char kind[5]; bool fav; };
+struct Game { char path[48]; char name[40]; bool osb; char kind[5]; bool fav; uint8_t info, db; };
 #endif
 
 /* What the file is, shown at the right of its row: two files can share a
@@ -358,6 +367,12 @@ static const int HINT_Y = 211, STATUS_Y = 229;
 #endif
 static const uint16_t COL_BG = TFT_BLACK, COL_TEXT = TFT_WHITE, COL_SEL_BG = 0x2A69,
                       COL_TITLE = 0xFD20, COL_HINT = TFT_DARKGREY;
+#ifdef A8_UI_FONTS
+/* (the list styles' and Inter's colours, 2026-12-19: a tile, the picked
+ * row / card and their edges, a second line's grey, the help text) */
+static const uint16_t COL_TILE = 0x1107, COL_TILE_EDGE = 0x2A4F, COL_CARD = 0x0949, COL_CARD_EDGE = 0x2B57,
+                      COL_DIM_EDGE = 0x2945, COL_DETAIL = 0x9D55, COL_HELP = 0xCE79;
+#endif
 
 /* ---- the tabs ---------------------------------------------------------
  * All, 800 (400/800/XL: .xex, cartridges, disks, zips of them), 5200 and
@@ -412,7 +427,10 @@ static void count_tabs(void);
  * the tab kept if it still has games. (After Settings / Game Settings:
  * 2026-12-17, the FAV tab was gone after Settings.) */
 static void refresh_favs(void) {
-    for (int i = 0; i < found; i++) games[i].fav = a8_settings_path_fav(games[i].path);
+    for (int i = 0; i < found; i++) {
+        games[i].fav = a8_settings_path_fav(games[i].path);
+        games[i].info = a8_settings_path_info(games[i].path);
+    }
     count_tabs();
 }
 static void count_tabs(void) {
@@ -509,10 +527,15 @@ static void draw_song(int level) {
     tft.fillCircle(11, 17, 3, c);               /* a note */
     tft.drawFastVLine(14, 5, 12, c);
     tft.drawLine(14, 5, 18, 8, c);
+#ifdef A8_UI_FONTS
+    a8_uf_print_fit(A8_UF_BODY, 24, 18, tabs_end - 24, name, c, COL_BG);
+    UF_END();
+#else
     tft.setTextFont(2);
     tft.setTextColor(c, COL_BG);
     tft.setCursor(24, 5);
     tft.print(name);
+#endif
 #endif
 }
 
@@ -533,7 +556,11 @@ static void draw_tabs(void) {
     for (int k = 0; k < TABS; k++) {
         const int t = TAB_ORDER[k];
         if (!tab_shown(t)) continue;
+#ifdef A8_UI_FONTS
+        const int w = t == TAB_SYS ? 24 : a8_uf_width(A8_UF_LABEL, TAB_NAMES[t]) + 14;
+#else
         const int w = t == TAB_SYS ? 24 : tft.textWidth(TAB_NAMES[t]) + 12;
+#endif
         const uint16_t fg = t == tab ? COL_BG : COL_HINT, bg = t == tab ? COL_TITLE : COL_BG;
         if (t == tab) tft.fillRoundRect(x, 4, w, 18, 5, COL_TITLE);
         else tft.drawRoundRect(x, 4, w, 18, 5, COL_HINT);
@@ -545,19 +572,67 @@ static void draw_tabs(void) {
             tft.fillCircle(cx, cy, 5, fg);
             tft.fillCircle(cx, cy, 2, bg);
         } else {
+#ifdef A8_UI_FONTS
+            a8_uf_print(A8_UF_LABEL, x + 7, 13 + a8_uf_cap(A8_UF_LABEL) / 2, TAB_NAMES[t], fg, bg);
+#else
             tft.setTextColor(fg, bg);
             tft.setCursor(x + 6, 5);
             tft.print(TAB_NAMES[t]);
+#endif
         }
         x += w + 5;
     }
     tabs_end = x > TABS_W ? x : TABS_W;
+    UF_END();
 #endif
 }
 
 /* The footer: what the buttons do on this row (SELECT's other machine: an
  * 8-bit game's only - not a 5200 or 2600 one's). Redrawn when it changes. */
 static const char *hint_shown = nullptr;   /* (none: the screen was cleared) */
+#if !defined(PICO_TINY_SCREEN)
+/* The main list's hint (its games, the gear tab's Settings rows): t, and
+ * MENU: exit at the right - leaving Atari 8 for the adapter, only MENU, a
+ * pad's HOME or START + SELECT. "Exit", not "back": a pad's Red was back
+ * there, and left Atari 8 (2026-12-19); the pages under it keep "MENU:
+ * back". Standalone (no adapter to go back to) or exit false: t alone. */
+static void hint_exit_print(const char *t, bool exit) {
+    TFT_eSPI &tft = a8_tft();
+    tft.fillRect(0, HINT_Y - 1, PANEL_W, 18, COL_BG);
+#ifdef A8_UI_FONTS
+    {   /* (Inter: room for both) */
+        const int y = HINT_Y + 11;
+        const bool ex = exit && !menu_standalone;
+        const int ew = ex ? a8_uf_width(A8_UF_SMALL, "MENU: exit") : 0;
+        a8_uf_print_fit(A8_UF_SMALL, 8, y, PANEL_W - 16 - (ex ? ew + 12 : 0), t, COL_DETAIL, COL_BG);
+        if (ex) a8_uf_print_right(A8_UF_SMALL, PANEL_W - 8, y, "MENU: exit", COL_DETAIL, COL_BG);
+        UF_END();
+        return;
+    }
+#endif
+    tft.setTextFont(2);
+    tft.setTextColor(COL_HINT, COL_BG);
+    tft.setCursor(8, HINT_Y);
+    if (!exit || menu_standalone) { tft.print(t); return; }
+    static const char *const EXIT = "MENU: exit";
+    const int ew = tft.textWidth(EXIT);
+    char shortt[64];
+    const char *pt = t;
+    if (tft.textWidth(t) + 12 + ew > PANEL_W - 16) {     /* (too long: two spaces between, not three or four) */
+        int k = 0;
+        for (const char *c = t; *c && k < (int)sizeof(shortt) - 1; c++)
+            if (!(c[0] == ' ' && c[1] == ' ' && c[2] == ' ')) shortt[k++] = *c;
+        shortt[k] = 0;
+        pt = shortt;
+    }
+    tft.print(pt);
+    if (tft.textWidth(pt) + 12 + ew <= PANEL_W - 16) {
+        tft.setCursor(PANEL_W - 8 - ew, HINT_Y);
+        tft.print(EXIT);
+    }
+}
+#endif
+
 static void draw_hint(int pos) {
     const int idx = view_at(pos);
     const bool game = idx < found, eight = game && tab_of(idx) == TAB_800;
@@ -572,13 +647,11 @@ static void draw_hint(int pos) {
         tft.setTextFont(FONT);
         tft.setTextColor(COL_HINT, COL_BG);
         tft.setCursor(TEXT_X, 72);
-#else
-        tft.fillRect(0, HINT_Y - 1, PANEL_W, 18, COL_BG);
-        tft.setTextFont(2);
-        tft.setTextColor(COL_HINT, COL_BG);
-        tft.setCursor(8, HINT_Y);
-#endif
         tft.print(t);
+#else
+        (void)tft;
+        hint_exit_print(t, !set_edit);           /* (editing a value: MENU ends that) */
+#endif
         return;
     }
 #ifdef PICO_TINY_SCREEN
@@ -598,6 +671,13 @@ static void draw_hint(int pos) {
                                                      : "FIRE: play   SELECT: 400/800   RED: settings")
                   : game ? "FIRE: play   RED: settings   < >: tab"
                   : (found ? "FIRE: open   < >: tab" : "FIRE: open");
+    /* (and MENU: exit at the right - leaving Atari 8 for the adapter, only
+     * MENU, a pad's HOME or START + SELECT; "exit", not "back": a pad's Red
+     * was back, and left it - 2026-12-19. Standalone: nothing to exit to) */
+    if (t == shown) return;
+    shown = t;
+    hint_exit_print(t, true);
+    return;
 #else
     const char *t = eight ? (a8_settings.machine_800 ? "FIRE: play   SELECT: 800XL   GREEN: settings"
                                                      : "FIRE: play   SELECT: 400/800   GREEN: settings")
@@ -656,6 +736,18 @@ static void draw_status(bool force) {
         char lv[6] = "";
         const int b = i >= 2 && on ? bt[i - 2] : -1;
         if (b >= 0) snprintf(lv, sizeof lv, " %d%%", b);
+#ifdef A8_UI_FONTS
+        {   /* (Inter: the chip 11 px high) */
+            const int nw = a8_uf_width(A8_UF_LABEL, NM[i]), w = nw + (lv[0] ? a8_uf_width(A8_UF_LABEL, lv) : 0) + 9;
+            const uint16_t cb = on ? 0x03E0 : COL_BG;
+            if (on) tft.fillRoundRect(x, y - 1, w, 11, 3, cb);
+            else tft.drawRoundRect(x, y - 1, w, 11, 3, 0x4208);
+            const int e = a8_uf_print(A8_UF_LABEL, x + 4, y + 8, NM[i], on ? TFT_WHITE : 0x6B4D, cb);
+            if (lv[0]) a8_uf_print(A8_UF_LABEL, e, y + 8, lv, b <= 15 ? TFT_RED : b <= 35 ? TFT_YELLOW : TFT_WHITE, cb);
+            x += w + 5;
+            continue;
+        }
+#endif
         const int w = tft.textWidth(NM[i]) + tft.textWidth(lv) + 8;
         if (on) tft.fillRoundRect(x, y, w, 10, 3, 0x03E0);           /* (dark green) */
         else tft.drawRoundRect(x, y, w, 10, 3, 0x4208);
@@ -682,11 +774,16 @@ static void draw_status(bool force) {
             tft.fillTriangle(cx + 1, y + 1, cx - 3, y + 5, cx, y + 5, TFT_WHITE);
             tft.fillTriangle(cx - 1, y + 9, cx + 3, y + 4, cx, y + 4, TFT_WHITE);
         }
-        tft.setTextColor(full ? TFT_GREEN : COL_TEXT);
         const char *s = full ? "Full" : t;
+#ifdef A8_UI_FONTS
+        a8_uf_print_right(A8_UF_LABEL, bx - 4, y + 8, s, full ? TFT_GREEN : COL_TEXT, COL_BG);
+#else
+        tft.setTextColor(full ? TFT_GREEN : COL_TEXT);
         tft.setCursor(bx - 4 - tft.textWidth(s), y + 1);
         tft.print(s);
+#endif
     }
+    UF_END();
 }
 #else
 static void draw_status(bool) {}
@@ -706,8 +803,251 @@ static void draw_frame(void) {
 }
 
 /* (pos: the tab's row) */
+#if !defined(PICO_TINY_SCREEN)
+/* A game row's icons (2026-12-19), left of its kind: the controller it
+ * plays with - joystick (grey), paddle (orange), driving controller (cyan),
+ * trak-ball (magenta): its Thumbstick as set, else a 2600 game's database
+ * (looked up the first time its row is drawn), else a joystick - and a gear
+ * (green) when it has Game Settings of its own. */
+static const uint16_t ICON_STICK = 0x9CF3, ICON_PADDLE = 0xFD20, ICON_DRIVING = 0x07FF,
+                      ICON_TRAK = 0xF81F, ICON_GEAR = 0x07E0;
+/* (k: its scale - 1 on a row, larger on the list style's card, 2026-12-19) */
+static void icon_type(int cx, int cy, int type, uint16_t bg, int k = 1) {
+    TFT_eSPI &tft = a8_tft();
+    switch (type) {
+    case A8_GI_NONE: break;                          /* (not known: none) */
+    case A8_GI_PADDLE:                               /* a knob, its mark */
+        tft.fillCircle(cx, cy, 5 * k, ICON_PADDLE);
+        for (int i = 0; i < k; i++) tft.drawLine(cx + i - k / 2, cy, cx + i - k / 2, cy - 4 * k, bg);
+        break;
+    case A8_GI_DRIVING:                              /* a wheel: rim, hub, three spokes */
+        for (int i = 0; i < 2 * k; i++) tft.drawCircle(cx, cy, 5 * k - i, ICON_DRIVING);
+        for (int i = 0; i < k; i++) {
+            tft.drawLine(cx - 4 * k, cy + i - k / 2, cx + 4 * k, cy + i - k / 2, ICON_DRIVING);
+            tft.drawLine(cx + i - k / 2, cy, cx + i - k / 2, cy + 4 * k, ICON_DRIVING);
+        }
+        tft.fillCircle(cx, cy, k, ICON_DRIVING);
+        break;
+    case A8_GI_TRAK:                                 /* a ball in its housing */
+        tft.fillRect(cx - 6 * k, cy + 2 * k, 13 * k, 4 * k, ICON_TRAK);
+        tft.fillCircle(cx, cy, 4 * k, ICON_TRAK);
+        tft.fillRect(cx - 2 * k, cy - 2 * k, k, k, bg);
+        break;
+    default:                                         /* a joystick: base, shaft, ball */
+        tft.fillRect(cx - 5 * k, cy + 3 * k, 11 * k, 3 * k, ICON_STICK);
+        tft.fillRect(cx - k, cy - 2 * k, 2 * k, 5 * k, ICON_STICK);
+        tft.fillCircle(cx, cy - 3 * k, 2 * k, ICON_STICK);
+        break;
+    }
+}
+static void icon_gear(int cx, int cy, uint16_t bg) {
+    TFT_eSPI &tft = a8_tft();
+    tft.fillRect(cx - 1, cy - 6, 3, 13, ICON_GEAR);    /* the teeth */
+    tft.fillRect(cx - 6, cy - 1, 13, 3, ICON_GEAR);
+    tft.fillRect(cx - 5, cy - 5, 3, 3, ICON_GEAR);
+    tft.fillRect(cx + 3, cy - 5, 3, 3, ICON_GEAR);
+    tft.fillRect(cx - 5, cy + 3, 3, 3, ICON_GEAR);
+    tft.fillRect(cx + 3, cy + 3, 3, 3, ICON_GEAR);
+    tft.fillCircle(cx, cy, 4, ICON_GEAR);
+    tft.fillCircle(cx, cy, 1, bg);
+}
+static int game_type(int idx) {
+    Game &g = games[idx];
+    const int t = g.info & A8_GI_TYPE;
+    if (t != A8_GI_NONE) return t;
+    if (!strcmp(g.kind, "2600")) {
+        if (g.db == 0xFF) g.db = (uint8_t)vcs_db_stick(g.path);   /* 0 none, 1 paddle, 2 driving */
+        if (g.db == 1) return A8_GI_PADDLE;
+        if (g.db == 2) return A8_GI_DRIVING;
+        return A8_GI_STICK;
+    }
+    /* (an 800 / 5200 game's file doesn't say which controller it wants:
+     * none shown until its Game Settings set one - 2026-12-19, a joystick
+     * for every one was a guess) */
+    return A8_GI_NONE;
+}
+#endif
+
+#ifdef A8_UI_FONTS
+/* ---- the game tabs' list styles (2026-12-19; Settings > List style) ----
+ * In Inter (a8_ui_font.h); the gear tab keeps its one-line rows.
+ *   5 rows  (the default): two lines a game - its name, and its controller
+ *           (lit: what the thumbstick does) - a tile with its letter (a
+ *           cover later), its icons at the right;
+ *   3 cards: the game before, the one picked - large: its tile (the
+ *           controller, a cover later), its machine, its controller and
+ *           what the thumbstick does, its own settings - and the one after. */
+// TODO: covers - a 90 x 120 RGB565 file by the ROM's MD5 (PicoCartReader's
+// /covers/<md5 0..1>/<md5>.raw), streamed from the SD card into the tile.
+static const int BIG_ROW_H = 36, BIG_ROWS = 5, BIG_LIST_Y = 28, LIST_END = HINT_Y - 1;
+static bool big_list(void) { return tab != TAB_SYS; }
+static bool cards(void) { return big_list() && a8_settings_list_style() == A8_LIST_CARDS; }
+static int rows_shown(void) { return !big_list() ? ROWS : cards() ? 3 : BIG_ROWS; }
+
+static const char *type_name(int t) {
+    return t == A8_GI_PADDLE ? "Paddle" : t == A8_GI_DRIVING ? "Driving" : t == A8_GI_TRAK ? "Trak-ball" : "Joystick";
+}
+static uint16_t type_colour(int t) {
+    return t == A8_GI_PADDLE ? ICON_PADDLE : t == A8_GI_DRIVING ? ICON_DRIVING : t == A8_GI_TRAK ? ICON_TRAK : COL_HELP;
+}
+/* what the thumbstick does: one line (a row), two (the card) */
+static const char *type_help(int t) {
+    return t == A8_GI_PADDLE ? "thumbstick left / right turns the knob"
+         : t == A8_GI_DRIVING ? "thumbstick left / right, or a wheel"
+         : t == A8_GI_TRAK ? "the thumbstick rolls the ball"
+         : "thumbstick or D-pad";
+}
+static void type_help2(int t, const char **a, const char **b) {
+    switch (t) {
+    case A8_GI_PADDLE:  *a = "Thumbstick left / right"; *b = "turns the paddle's knob"; break;
+    case A8_GI_DRIVING: *a = "Thumbstick left / right turns,"; *b = "or a driving wheel on its port"; break;
+    case A8_GI_TRAK:    *a = "The thumbstick rolls the ball"; *b = "FIRE: its button"; break;
+    default:            *a = "Thumbstick or D-pad: the stick"; *b = "FIRE: its button"; break;
+    }
+}
+static const char *machine_name(int idx) {
+    const int t = tab_of(idx);
+    return t == TAB_2600 ? "Atari 2600" : t == TAB_5200 ? "Atari 5200" : "Atari 8-bit";
+}
+static void icon_star(int cx, int cy, uint16_t c) {
+    /* 5 points, its tips 5 px out (the one-line row's star) */
+    static const int8_t TIP[5][2] = { {0,-5}, {5,-2}, {3,4}, {-3,4}, {-5,-2} };
+    static const int8_t DIP[5][2] = { {1,-2}, {2,1}, {0,2}, {-2,1}, {-1,-2} };
+    TFT_eSPI &tft = a8_tft();
+    for (int k = 0; k < 5; k++) {
+        const int j = (k + 4) % 5;
+        tft.fillTriangle(cx, cy, cx + DIP[j][0], cy + DIP[j][1], cx + TIP[k][0], cy + TIP[k][1], c);
+        tft.fillTriangle(cx, cy, cx + TIP[k][0], cy + TIP[k][1], cx + DIP[k][0], cy + DIP[k][1], c);
+    }
+}
+/* the tile: the name's first letter or digit (a cover later) */
+static void draw_tile(int x, int y, int w, int h, int idx) {
+    TFT_eSPI &tft = a8_tft();
+    tft.fillRoundRect(x, y, w, h, 3, COL_TILE);
+    tft.drawRoundRect(x, y, w, h, 3, COL_TILE_EDGE);
+    char l[2] = { '?', 0 };
+    for (const char *c = games[idx].name; *c; c++)
+        if (isalnum((unsigned char)*c)) { l[0] = (char)toupper((unsigned char)*c); break; }
+    a8_uf_print_centre(A8_UF_BIG, x + w / 2, y + h / 2 + a8_uf_cap(A8_UF_BIG) / 2, l, TFT_YELLOW, COL_TILE);
+}
+/* its icons, right-aligned on xr: the controller, its own settings, a favourite */
+static void draw_icons(int xr, int cy, int idx, uint16_t bg) {
+    int x = xr - 7;
+    icon_type(x, cy, game_type(idx), bg);
+    if (games[idx].info & A8_GI_CUSTOM) { x -= 17; icon_gear(x, cy, bg); }
+    if (games[idx].fav) { x -= 15; icon_star(x, cy, TFT_YELLOW); }
+}
+
+/* 5 rows: a game's two lines */
+static void draw_big_row(int pos, int top, bool sel) {
+    TFT_eSPI &tft = a8_tft();
+    const int y = BIG_LIST_Y + (pos - top) * BIG_ROW_H;
+    const uint16_t bg = sel ? COL_CARD : COL_BG;
+    tft.fillRect(0, y, PANEL_W, BIG_ROW_H, bg);
+    if (sel) {
+        tft.drawFastHLine(0, y, PANEL_W, COL_CARD_EDGE);
+        tft.drawFastHLine(0, y + BIG_ROW_H - 1, PANEL_W, COL_CARD_EDGE);
+    }
+    if (pos >= view_n()) return;
+    const int idx = view_at(pos);
+    if (idx >= found) {                            /* (not in a game tab: by its name) */
+        a8_uf_print(A8_UF_BODY, 42, y + 22, idx == found + SYS_ROWS ? UPDATE_NAME : games[idx].name, 0x07FF, bg);
+        return;
+    }
+    draw_tile(8, y + 3, 27, BIG_ROW_H - 6, idx);
+    const int t = game_type(idx);
+    /* line 1: its name, its kind at the right */
+    const int kw = a8_uf_width(A8_UF_LABEL, games[idx].kind);
+    a8_uf_print_right(A8_UF_LABEL, PANEL_W - 8, y + 15, games[idx].kind, sel ? COL_HELP : COL_HINT, bg);
+    a8_uf_print_fit(sel ? A8_UF_TITLE : A8_UF_BODY, 43, y + 15, PANEL_W - 8 - kw - 10 - 43, games[idx].name,
+                    COL_TEXT, bg);
+    /* line 2: its controller (lit: what the thumbstick does), its icons */
+    /* (ASCII only: a broken middle dot drew as a stray mark, 2026-12-19;
+     * no controller known - an 800 / 5200 game with nothing set - its
+     * machine instead) */
+    char d[64];
+    if (t == A8_GI_NONE) snprintf(d, sizeof d, "%s", machine_name(idx));
+    else if (sel) snprintf(d, sizeof d, "%s: %s", type_name(t), type_help(t));
+    else snprintf(d, sizeof d, "%s", type_name(t));
+    a8_uf_print_fit(A8_UF_SMALL, 43, y + 30, PANEL_W - 8 - 52 - 43, d,
+                    sel && t != A8_GI_NONE ? type_colour(t) : sel ? COL_HELP : COL_DETAIL, bg);
+    draw_icons(PANEL_W - 8, y + 25, idx, bg);
+}
+
+/* 3 cards: the one before (dimmed, small), the one picked, the one after */
+static void draw_small_card(int y, int pos) {
+    TFT_eSPI &tft = a8_tft();
+    tft.fillRect(0, y, PANEL_W, 36, COL_BG);
+    if (pos < 0 || pos >= view_n()) return;
+    const int idx = view_at(pos);
+    if (idx >= found) return;
+    tft.drawRoundRect(6, y + 1, PANEL_W - 12, 34, 4, COL_DIM_EDGE);
+    draw_tile(11, y + 4, 23, 28, idx);
+    a8_uf_print_fit(A8_UF_BODY, 41, y + 16, PANEL_W - 12 - 41 - 52, games[idx].name, 0xBDF7, COL_BG);
+    char d[40];
+    const int t = game_type(idx);
+    if (t == A8_GI_NONE) snprintf(d, sizeof d, "%s", machine_name(idx));
+    else snprintf(d, sizeof d, "%s - %s", games[idx].kind, type_name(t));
+    a8_uf_print_fit(A8_UF_SMALL, 41, y + 30, PANEL_W - 12 - 41 - 52, d, COL_HINT, COL_BG);
+    draw_icons(PANEL_W - 13, y + 18, idx, COL_BG);
+}
+static void draw_cards(int sel) {
+    TFT_eSPI &tft = a8_tft();
+    tft.fillRect(0, 26, PANEL_W, BIG_LIST_Y - 26, COL_BG);
+    draw_small_card(BIG_LIST_Y, sel - 1);
+    /* the one picked */
+    const int y = BIG_LIST_Y + 38, h = 104;
+    tft.fillRect(0, y - 2, PANEL_W, h + 4, COL_BG);
+    if (sel < view_n() && view_at(sel) < found) {
+        const int idx = view_at(sel), t = game_type(idx);
+        tft.fillRoundRect(6, y, PANEL_W - 12, h, 5, COL_CARD);
+        tft.drawRoundRect(6, y, PANEL_W - 12, h, 5, COL_CARD_EDGE);
+        /* the tile: its controller, large (a cover later) */
+        tft.fillRoundRect(12, y + 7, 68, h - 14, 4, COL_TILE);
+        tft.drawRoundRect(12, y + 7, 68, h - 14, 4, COL_TILE_EDGE);
+        icon_type(46, y + h / 2, t, COL_TILE, 3);
+        const int x = 90, w = PANEL_W - 12 - 8 - x;
+        a8_uf_print_fit(A8_UF_TITLE, x, y + 20, w, games[idx].name, COL_TEXT, COL_CARD);
+        char m[40];
+        if (!strcmp(games[idx].kind, "2600") || !strcmp(games[idx].kind, "5200")) snprintf(m, sizeof m, "%s", machine_name(idx));
+        else snprintf(m, sizeof m, "%s - %s", machine_name(idx), games[idx].kind);
+        a8_uf_print_fit(A8_UF_SMALL, x, y + 36, w, m, COL_DETAIL, COL_CARD);
+        if (t != A8_GI_NONE) {                     /* (an 800 / 5200 game with nothing set: not known) */
+            icon_type(x + 7, y + 49, t, COL_CARD);
+            a8_uf_print(A8_UF_LABEL, x + 18, y + 53, type_name(t), type_colour(t), COL_CARD);
+            const char *h1, *h2;
+            type_help2(t, &h1, &h2);
+            a8_uf_print_fit(A8_UF_SMALL, x, y + 69, w, h1, COL_HELP, COL_CARD);
+            a8_uf_print_fit(A8_UF_SMALL, x, y + 82, w, h2, COL_HELP, COL_CARD);
+        }
+        int fx = x;
+        if (games[idx].info & A8_GI_CUSTOM) {
+            icon_gear(fx + 6, y + 94, COL_CARD);
+            fx = a8_uf_print(A8_UF_SMALL, fx + 16, y + 98, "Own Game Settings", ICON_GEAR, COL_CARD) + 10;
+        }
+        if (games[idx].fav) {
+            icon_star(fx + 5, y + 94, TFT_YELLOW);
+            a8_uf_print(A8_UF_SMALL, fx + 14, y + 98, "Favourite", TFT_YELLOW, COL_CARD);
+        }
+    }
+    draw_small_card(y + h + 4, sel + 1);
+    const int end = y + h + 4 + 36;
+    if (end < LIST_END) tft.fillRect(0, end, PANEL_W, LIST_END - end, COL_BG);
+}
+#else
+static int rows_shown(void) { return ROWS; }
+#endif
+
 static void draw_row(int pos, int top, bool sel) {
     TFT_eSPI &tft = a8_tft();
+#ifdef A8_UI_FONTS
+    if (big_list()) {                              /* a game tab: its list style */
+        if (!cards()) draw_big_row(pos, top, sel);
+        else if (sel) draw_cards(pos);             /* (the cards are round the one picked) */
+        return;
+    }
+    UF_END();                                      /* (the built-in fonts) */
+#endif
     int y = LIST_Y + (pos - top) * ROW_H;
     uint16_t bg = sel ? COL_SEL_BG : COL_BG;
     tft.fillRect(0, y, PANEL_W, ROW_H, bg);
@@ -748,7 +1088,16 @@ static void draw_row(int pos, int top, bool sel) {
 #endif
     if (idx < found && games[idx].kind[0]) {
         tft.setTextColor(sel ? COL_TEXT : COL_HINT, bg);
-        tft.setCursor(PANEL_W - (FONT == 1 ? 2 : 8) - tft.textWidth(games[idx].kind), y + 1);
+        const int kx = PANEL_W - (FONT == 1 ? 2 : 8) - tft.textWidth(games[idx].kind);
+#if !defined(PICO_TINY_SCREEN)
+        {   /* its icons, left of the kind (over a long name's end) */
+            const int ix = PANEL_W - 8 - 34 - 34, cy = y + ROW_H / 2;   /* (room for the widest kind) */
+            tft.fillRect(ix - 8, y, kx - (ix - 8), ROW_H, bg);
+            icon_type(ix + 20, cy, game_type(idx), bg);
+            if (games[idx].info & A8_GI_CUSTOM) icon_gear(ix + 4, cy, bg);
+        }
+#endif
+        tft.setCursor(kx, y + 1);
         tft.print(games[idx].kind);
     }
 }
@@ -772,16 +1121,34 @@ static void draw_counter(int sel) {
     if (tab != TAB_SYS && sel < n) {               /* (right-aligned: the gear's chip before it) */
         char c[16];
         snprintf(c, sizeof(c), "%d/%d", sel + 1, n);   /* (no spaces: 2026-12-17, past 99 it reached the gear) */
+#ifdef A8_UI_FONTS
+        a8_uf_print_right(A8_UF_LABEL, PANEL_W - 6, 13 + a8_uf_cap(A8_UF_LABEL) / 2, c, TFT_YELLOW, COL_BG);
+#else
         tft.setCursor(PANEL_W - 6 - tft.textWidth(c), 6);
         tft.print(c);
+#endif
     }
 #endif
     draw_hint(sel);
+    UF_END();
 }
 
 static void draw_empty(void);
 static void draw_list(int top, int sel) {
+#ifdef A8_UI_FONTS
+    if (cards()) draw_cards(sel);
+    else {
+        /* (the gaps the two row heights leave: 5 x 36 from 28, 10 x 18 from 30) */
+        TFT_eSPI &tft = a8_tft();
+        const int y0 = big_list() ? BIG_LIST_Y : LIST_Y, y1 = y0 + rows_shown() * (big_list() ? BIG_ROW_H : ROW_H);
+        tft.fillRect(0, 26, PANEL_W, y0 - 26, COL_BG);
+        if (y1 < LIST_END) tft.fillRect(0, y1, PANEL_W, LIST_END - y1, COL_BG);
+        for (int i = 0; i < rows_shown(); i++) draw_row(top + i, top, top + i == sel);
+    }
+    UF_END();
+#else
     for (int i = 0; i < ROWS; i++) draw_row(top + i, top, top + i == sel);
+#endif
     draw_counter(sel);
     if (found == 0 && tab != TAB_SYS) draw_empty();   /* (the gear's rows fill the list since 2026-12-19) */
 }
@@ -916,7 +1283,11 @@ const char *a8_menu_pick(void) {
 #ifdef PICO_XL
     xl_dbg("[menu] %d games (%lu files), heap free %d\r\n", found, (unsigned long)list_files, rp2040.getFreeHeap());
 #endif
-    for (int i = 0; i < found; i++) games[i].fav = a8_settings_path_fav(games[i].path);
+    for (int i = 0; i < found; i++) {
+        games[i].fav = a8_settings_path_fav(games[i].path);
+        games[i].info = a8_settings_path_info(games[i].path);
+        games[i].db = 0xFF;
+    }
     menu_standalone = (watchdog_hw->scratch[HANDOFF_SCRATCH_HOST] & 0xFFFF0000u) != HANDOFF_HOST_QUAD_TAG;
     int settings_row = game_count;
     Game &settings = games[game_count++];
@@ -1048,6 +1419,16 @@ const char *a8_menu_pick(void) {
             delay(10);
             continue;
         }
+        /* a pad's Red alone (back in the pages under this list): this
+         * game's Game Settings, as the unit's Red - not leaving Atari 8,
+         * which only MENU, HOME and START + SELECT do (2026-12-19) */
+        if ((pressed & A8M_BACK) && a8_input_menu_back_soft()) {
+            pressed &= (uint8_t)~A8M_BACK;
+            if (view_at(sel) < found) {
+                while (a8_input_menu() & A8M_BACK) delay(10);
+                pressed |= A8M_GREEN;
+            }
+        }
         if (pressed & A8M_BACK) {
             /* MENU: back to the Quad on release */
             /* (standalone - no adapter chain-booted us - nothing to go back
@@ -1071,8 +1452,8 @@ const char *a8_menu_pick(void) {
             const int pos = view_pos(idx), n = view_n();
             sel = pos >= 0 ? pos : (sel < n ? sel : n - 1);
             if (sel < top) top = sel;
-            if (sel >= top + ROWS) top = sel - ROWS + 1;
-            if (top > n - ROWS) top = n - ROWS;
+            if (sel >= top + rows_shown()) top = sel - rows_shown() + 1;
+            if (top > n - rows_shown()) top = n - rows_shown();
             if (top < 0) top = 0;
             /* (all of it: the save lent the canvas out as its sector buffer,
              * and the screens show it again only once it's filled whole -
@@ -1091,8 +1472,8 @@ const char *a8_menu_pick(void) {
             sel = view_pos(keep);
             if (sel < 0) sel = 0;
             const int n = view_n();
-            top = sel - ROWS / 2;
-            if (top > n - ROWS) top = n - ROWS;
+            top = sel - rows_shown() / 2;
+            if (top > n - rows_shown()) top = n - rows_shown();
             if (top < 0) top = 0;
             song_on = false;                       /* (a tab picked: the tabs, not the song's name) */
             draw_tabs();
@@ -1106,22 +1487,29 @@ const char *a8_menu_pick(void) {
             if (pressed & A8M_DOWN)  sel = sel < view_rows - 1 ? sel + 1 : 0;
             /* the side buttons (LEFT / RIGHT here): a page up / down (no wrap) */
             if (pressed & A8M_RIGHT) {
-                const int last_top = view_rows > ROWS ? view_rows - ROWS : 0;
-                top = top + ROWS < last_top ? top + ROWS : last_top;
-                sel = sel + ROWS < view_rows - 1 ? sel + ROWS : view_rows - 1;
+                const int last_top = view_rows > rows_shown() ? view_rows - rows_shown() : 0;
+                top = top + rows_shown() < last_top ? top + rows_shown() : last_top;
+                sel = sel + rows_shown() < view_rows - 1 ? sel + rows_shown() : view_rows - 1;
             }
             if (pressed & A8M_LEFT) {
-                top = top > ROWS ? top - ROWS : 0;
-                sel = sel > ROWS ? sel - ROWS : 0;
+                top = top > rows_shown() ? top - rows_shown() : 0;
+                sel = sel > rows_shown() ? sel - rows_shown() : 0;
             }
             if (sel < top) top = sel;
-            if (sel >= top + ROWS) top = sel - ROWS + 1;
+            if (sel >= top + rows_shown()) top = sel - rows_shown() + 1;
+#if defined(PICO_XL) && defined(XL_DEBUG_UART)
+            const uint32_t draw_t0 = micros();     /* (debug build: how long a move's redraw takes) */
+#endif
             if (top != old_top) draw_list(top, sel);
             else if (sel != old_sel) {
                 draw_row(old_sel, top, false);
                 draw_row(sel, top, true);
                 draw_counter(sel);
             }
+#if defined(PICO_XL) && defined(XL_DEBUG_UART)
+            if (top != old_top || sel != old_sel)
+                xl_dbg("[list] %s redraw %lu us\r\n", top != old_top ? "page" : "move", (unsigned long)(micros() - draw_t0));
+#endif
             if ((pressed & A8M_GREEN) && view_at(sel) < found) {
                 /* Green: this game's Game Settings (saved now: no game runs) */
                 const int idx = view_at(sel);
@@ -1156,8 +1544,8 @@ const char *a8_menu_pick(void) {
                     if (sel >= n) sel = n - 1;
                     if (sel < 0) sel = 0;
                     if (sel < top) top = sel;
-                    if (sel >= top + ROWS) top = sel - ROWS + 1;
-                    if (top > n - ROWS) top = n - ROWS;
+                    if (sel >= top + rows_shown()) top = sel - rows_shown() + 1;
+                    if (top > n - rows_shown()) top = n - rows_shown();
                     if (top < 0) top = 0;
                 }
                 draw_frame();

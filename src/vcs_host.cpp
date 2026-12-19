@@ -34,6 +34,7 @@
 #include "pico_romfs.h"
 #include "a8_osk.h"
 #include "a8_settings.h"
+#include "a8_input.h"                        /* a8_input_wheel_take */
 #include "md5.h"
 #include "vcs_db.h"                           /* tools/build_vcs_db.py */
 
@@ -267,29 +268,55 @@ extern "C" void emu_DrawVsync(void) {}
  * nothing after (bench, 2026-12-17); the stick then takes up from where the
  * real one is, no jump. Called once a frame. */
 static bool db_driving[2];                   /* the database: a driving controller on the port */
-struct Drive { int idle = 999; uint8_t phase = 0; int acc = 0, held = 0; };
+bool vcs_port_driving(int port) {
+    return running_2600 && (port == 0 ? a8_settings_game_driving() || db_driving[0] : port == 1 && db_driving[1]);
+}
+struct Drive { int idle = 999; uint8_t phase = 0; int acc = 0, held = 0, queue = 0; bool wheel = false; };
 static Drive drive[2];
-static uint8_t drive_lines(Drive &d, uint8_t s) {
+/* A wheel over USB / BT (an iCode adapter's driving controller, 2026-12-19:
+ * a8_input_wheel_take) - its clicks queued, played out a step a frame: the
+ * game reads the lines once a frame, and two steps between reads it can't
+ * tell apart from none or one back. The queue is short, so a hard spin is
+ * never played out late (a real 2600 misses those clicks too). */
+static const int DRIVE_QUEUE_MAX = 4;
+static uint8_t drive_lines(Drive &d, uint8_t s, int clicks, bool stick = true) {
     static const uint8_t GRAY[4] = { 0, 1, 3, 2 };
     /* (left steps the code forwards, 00 01 11 10: right did, and the car
      * turned the other way - bench, Indy 500, 2026-12-17) */
-    const int dir = (s & A8_LEFT) ? 1 : (s & A8_RIGHT) ? -1 : 0;
+    const int dir = !stick ? 0 : (s & A8_LEFT) ? 1 : (s & A8_RIGHT) ? -1 : 0;   /* (stick: left / right turn it) */
+    d.queue += clicks;
+    if (d.queue > DRIVE_QUEUE_MAX) d.queue = DRIVE_QUEUE_MAX;
+    if (d.queue < -DRIVE_QUEUE_MAX) d.queue = -DRIVE_QUEUE_MAX;
+    /* (a wheel's last step stays, as a real wheel's position: the port's own
+     * lines - 00 with none there - were a jump the game reads as a turn) */
+    if ((dir || d.queue) && d.idle >= 30 && !d.wheel) {   /* (taking over: from the lines as they are) */
+        const uint8_t now = (uint8_t)((s & A8_UP ? 1 : 0) | (s & A8_DOWN ? 2 : 0));
+        for (uint8_t i = 0; i < 4; i++) if (GRAY[i] == now) d.phase = i;
+    }
     if (dir) {
-        if (d.idle >= 30) {                            /* (taking over: from the lines as they are) */
-            const uint8_t now = (uint8_t)((s & A8_UP ? 1 : 0) | (s & A8_DOWN ? 2 : 0));
-            for (uint8_t i = 0; i < 4; i++) if (GRAY[i] == now) d.phase = i;
-        }
+        d.queue = 0;                                   /* (the stick steers: no wheel clicks after) */
+        d.wheel = false;
         d.idle = 0;
         if (d.held < 60) d.held++;
         d.acc += dir * (8 + d.held * 32 / 60);         /* steps a second, a frame at a time */
         while (d.acc >= 60)  { d.phase = (d.phase + 1) & 3; d.acc -= 60; }
         while (d.acc <= -60) { d.phase = (d.phase + 3) & 3; d.acc += 60; }
+    } else if (d.queue) {
+        /* the wheel's X up (turned right, the adapter's default) steps the
+         * code backwards, as the stick's right does */
+        // TODO: confirm the wheel's direction on the bench (Indy 500); flip here if it steers the other way.
+        d.held = 0;
+        d.acc = 0;
+        d.idle = 0;
+        d.wheel = true;
+        if (d.queue > 0) { d.phase = (d.phase + 3) & 3; d.queue--; }
+        else             { d.phase = (d.phase + 1) & 3; d.queue++; }
     } else {
         d.held = 0;
         d.acc = 0;
         if (d.idle < 999) d.idle++;
     }
-    if (d.idle >= 30) return s;                        /* (half a second: the port's own) */
+    if (d.idle >= 30 && !d.wheel) return s;            /* (half a second: the port's own) */
     const uint8_t g = GRAY[d.phase];
     return (uint8_t)((g & 1 ? A8_UP : 0) | (g & 2 ? A8_DOWN : 0));
 }
@@ -302,8 +329,12 @@ extern "C" int emu_GetPad(void) {
     uint8_t s0 = a8_input.stick[0], s1 = a8_input.stick[1];
     /* (driving: Game Settings' Thumbstick on port 1 - the database's
      * default -, the database alone on port 2) */
-    if (a8_settings_game_driving()) s0 = drive_lines(drive[0], s0);
-    if (db_driving[1]) s1 = drive_lines(drive[1], s1);
+    if (a8_settings_game_driving()) s0 = drive_lines(drive[0], s0, a8_input_wheel_take(0));
+    /* (the database's driving controller on port 1, the Thumbstick not set
+     * to Driving: a wheel over USB / BT turns it still, the stick doesn't -
+     * Indy 500's wheel did nothing, 2026-12-19) */
+    else if (db_driving[0]) s0 = drive_lines(drive[0], s0, a8_input_wheel_take(0), false);
+    if (db_driving[1]) s1 = drive_lines(drive[1], s1, a8_input_wheel_take(1), true);
     /* The core's stick has left and right the other way round (Keyboard.c
      * keyjoy: MASK_*_RIGHT is the stick's left line - MCUME's quirk;
      * PicoCartReader swaps them too): a stick's left / right swapped here.

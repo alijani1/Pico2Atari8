@@ -625,8 +625,77 @@ static int16_t usb_paddle(int n) {
     return (int16_t)(v < 1 ? 1 : v > 228 ? 228 : v);
 }
 
+/* ---- a driving controller over USB / BT (2026-12-19) ----------------------
+ * An iCode game adapter (2E8A:1100: Standard mode's ID over USB, the PnP ID
+ * it gives over BLE) with an Atari driving controller in its port sends the
+ * wheel decoded: its X axis a count, a step a click with the adapter's
+ * defaults (Resolution 1, no Acceleration; Axis behaviour Circular: it
+ * wraps at the ends instead of stopping there). Its changes are the wheel's
+ * clicks: summed per player here while that player's 2600 port is a
+ * driving controller, and vcs_host.cpp plays them out as its Gray code on
+ * UP / DOWN, a click a frame - the raw A / B lines over BLE would be read
+ * only at the reports' rate, and a fast turn would skip states. A pad is a
+ * wheel once its X moved by a few steps (not a joystick's jump to an end);
+ * then, in a driving game, its X is not stick directions (past 30 % it held
+ * LEFT / RIGHT, and the car spun). */
+struct WheelPad { bool have = false, seen = false; int32_t last = 0; };
+static WheelPad wheel_pad[USB_PADS_MAX];
+static bool wheel_steers[USB_PADS_MAX];      /* its X is the wheel now: no stick directions */
+static int wheel_clicks[4];                  /* per player, not yet played out (+ = X up) */
+static const int WHEEL_STEP_MAX = 32;        /* more steps in one report: a joystick, not a turn */
+static const int WHEEL_QUEUE_MAX = 8;
+static bool usb_wheel(int n) {
+    if (!usb_pads_connected(n) || !usb_pads_analog(n)) return false;
+    uint16_t vid, pid;
+    usb_pads_ids(n, &vid, &pid);
+    return vid == 0x2E8A && pid == 0x1100;
+}
+/* A paddle pair over USB / BT (2026-12-19): the same game adapter with
+ * paddles in its port sends paddle A as its X, paddle B as its Y (and
+ * their buttons as its buttons 1 and 2) - both of its player's port, A and
+ * B; its Y was joystick UP / DOWN until now, and the BT pads had no paddle
+ * at all (only USB pad 1 and 2's X did). In a paddle game (Game Settings >
+ * Thumbstick: Paddle, or a 2600 paddle game by default). */
+static bool usb_paddle_pair(int n) { return usb_wheel(n); }
+static int16_t usb_paddle_axis(int n, int axis) {
+    static const int GAIN_PCT[A8_PADDLES_LEVELS] = { 100, 100, 100, 125, 167 };   /* (joycon_paddle's) */
+    const int x = usbmap_axis(n, axis);
+    int v = 114 - a8_settings_game_paddle_ofs() - x * 113 * GAIN_PCT[a8_settings.paddles] / 100 / 1000;
+    return (int16_t)(v < 1 ? 1 : v > 228 ? 228 : v);
+}
+
+static void wheel_poll(int n, int player) {
+    WheelPad &w = wheel_pad[n];
+    if (!usb_wheel(n)) { w = WheelPad(); wheel_steers[n] = false; return; }
+    const bool driving = player >= 0 && player < 4 && vcs_port_driving(player);
+    int32_t v, lo, hi;
+    usb_pads_axis_raw(n, 0, &v, &lo, &hi);
+    const int32_t span = hi - lo + 1;
+    if (span < 2) return;
+    /* in the adapter's own steps, -127 .. 127: the BT bridge's axes are 16
+     * bits, the adapter's value * 256 (a click was 256 counts here, and all
+     * were taken for a joystick's jumps - no steering, 2026-12-19) */
+    const int32_t a = (int32_t)((v * 256 + (v >= 0 ? span / 2 : -span / 2)) / span);
+    if (w.have) {
+        int32_t d = a - w.last;
+        if (d > 127) d -= 255;                   /* (Circular: past an end to the other, -127 .. 127) */
+        else if (d < -127) d += 255;
+        if (d != 0 && d >= -WHEEL_STEP_MAX && d <= WHEEL_STEP_MAX) {
+            w.seen = true;
+            if (driving) {
+                int c = wheel_clicks[player] + (int)d;
+                wheel_clicks[player] = c > WHEEL_QUEUE_MAX ? WHEEL_QUEUE_MAX : c < -WHEEL_QUEUE_MAX ? -WHEEL_QUEUE_MAX : c;
+            }
+        }
+    }
+    w.last = a;
+    w.have = true;
+    wheel_steers[n] = w.seen && driving;
+}
+
 static uint8_t usb_stick_dirs(int n) {
     if (!usb_analog(n)) return 0;
+    if (wheel_steers[n]) return 0;           /* (a wheel's X: its clicks, wheel_poll) */
     const int x = usbmap_axis(n, 0), y = usbmap_axis(n, 1);
     uint8_t d = 0;
     if (x < -300) d |= A8_LEFT;
@@ -983,6 +1052,8 @@ bool a8_input_frame(void) {
     const int pj2 = (pb + 1) & 3;          /* joystick 2 of a twin-stick game: the next player */
 #ifdef A8_USB_HOST
     usb1_apart = pu[0] != pb;
+    /* a wheel's clicks, to its player's driving controller (wheel_poll) */
+    for (int pad = 0; pad < USB_PADS_MAX; pad++) wheel_poll(pad, (pad == 0 && !usb1_apart) ? pb : pu[pad]);
 #endif
     in.key = -1;
     uint8_t nav;                          /* moves the on-screen keyboard's cursor */
@@ -1164,6 +1235,10 @@ bool a8_input_frame(void) {
         if (joy_paddle && !a8_osk_is_open()) {
 #ifdef A8_USB_HOST
             in.pot[2 * pb] = !usb1_apart && usb_analog(0) ? usb_paddle(0) : joycon_paddle();
+            if (!usb1_apart && usb_paddle_pair(0)) {     /* (a paddle pair: B as its Y, its button 2) */
+                in.pot[2 * pb + 1] = usb_paddle_axis(0, 1);
+                if (padb(0) & A8U_A) in.stick[pb] |= A8_RIGHT;
+            }
 #else
             in.pot[2 * pb] = joycon_paddle();
 #endif
@@ -1209,7 +1284,8 @@ bool a8_input_frame(void) {
         if ((pad == 0 && !usb1_apart) || pp < 0 || !usb_pads_connected(pad)) continue;
         const uint32_t p2 = padb(pad);
         const bool is5200 = a8_is_5200();
-        const bool paddle2 = pad == 1 && !is5200 && a8_settings_game_paddle() && usb_analog(1) && !a8_osk_is_open();
+        const bool pair = !is5200 && a8_settings_game_paddle() && usb_paddle_pair(pad) && !a8_osk_is_open();
+        const bool paddle2 = !pair && pad == 1 && !is5200 && a8_settings_game_paddle() && usb_analog(1) && !a8_osk_is_open();
         uint8_t d2 = 0;
         if (p2 & A8U_UP) d2 |= A8_UP;
         if (p2 & A8U_DOWN) d2 |= A8_DOWN;
@@ -1220,7 +1296,11 @@ bool a8_input_frame(void) {
             const bool pushed2 = x2 < 114 - 16 || x2 > 114 + 16 || y2 < 114 - 16 || y2 > 114 + 16;
             if (pushed2 || !d2) { in.pot[2 * pp] = x2; in.pot[2 * pp + 1] = y2; }
         }
-        if (paddle2) in.pot[2 * pb + 1] = usb_paddle(1);   /* (the Joy-Con's paddle pair: its second) */
+        if (pair) {                                     /* its own player's pair: A, B */
+            in.pot[2 * pp] = usb_paddle_axis(pad, 0);
+            in.pot[2 * pp + 1] = usb_paddle_axis(pad, 1);
+            if (p2 & A8U_A) in.stick[pp] |= A8_RIGHT;  /* paddle B's button */
+        } else if (paddle2) in.pot[2 * pb + 1] = usb_paddle(1);   /* (the Joy-Con's paddle pair: its second) */
         else d2 |= usb_stick_dirs(pad);
         /* (the on-screen keyboard open: this pad moves its cursor and types
          * with its FIRE too - a pad of its own player opened it but couldn't
@@ -1241,11 +1321,12 @@ bool a8_input_frame(void) {
                 in.pot[2 * pp + 1] = (d2 & A8_UP) ? POT_MIN : (d2 & A8_DOWN) ? POT_MAX : POT_CENTRE;
             }
         }
-        const uint32_t slots = usb_slots(p2);
+        const uint32_t slots = usb_slots(pair ? p2 & ~(uint32_t)A8U_A : p2);   /* (a pair: button 2 is B's) */
         for (int slot = 0; slot < A8_GB_COUNT; slot++) {
             if (!(slots & (1u << slot))) continue;
             uint8_t a = a8_settings_game_action(slot, is5200);
-            if ((a == A8_ACT_FIRE || a == A8_ACT_TOP_FIRE) && paddle2) in.stick[pb] |= A8_RIGHT;   /* paddle 2's button */
+            if ((a == A8_ACT_FIRE || a == A8_ACT_TOP_FIRE) && pair) in.stick[pp] |= A8_LEFT;   /* paddle A's button */
+            else if ((a == A8_ACT_FIRE || a == A8_ACT_TOP_FIRE) && paddle2) in.stick[pb] |= A8_RIGHT;   /* paddle 2's button */
             else if (a == A8_ACT_FIRE || a == A8_ACT_TOP_FIRE) in.trig[pp] = 1;
             else if (a == A8_ACT_START) { if (is5200) in.key = AKEY_5200_START; else in.start = 1; }
             else if (a == A8_ACT_SELECT) in.select = 1;
@@ -1397,6 +1478,32 @@ bool a8_input_frame(void) {
         osk_running = false;
     }
     a8_input = in;
+#if defined(PICO_XL) && defined(A8_USB_HOST) && defined(XL_DEBUG_UART)
+    /* (debug build: a 2600 game's pads once a second - a wheel over BT gave
+     * no steering and no fire, 2026-12-19) */
+    {
+        static uint32_t last_log = 0;
+        if (vcs_running() && millis() - last_log >= 1000) {
+            last_log = millis();
+            for (int n = 0; n < USB_PADS_MAX; n++) {
+                if (!usb_pads_connected(n)) continue;
+                uint16_t vid, pid;
+                usb_pads_ids(n, &vid, &pid);
+                int32_t v, lo, hi;
+                usb_pads_axis_raw(n, 0, &v, &lo, &hi);
+                const UsbProfile *u = usbmap_of(n);
+                xl_dbg("[wheel] pad %d %04x:%04x x %ld (%ld..%ld) btns %04x mapped %08lx player %d analog %d seen %d steers %d"
+                       " profile %s fire=%d red/green=%d\r\n",
+                       n, vid, pid, (long)v, (long)lo, (long)hi, usb_pads_numbers(n), (unsigned long)padb(n),
+                       (n == 0 && !usb1_apart) ? pb : pu[n], usb_pads_analog(n), wheel_pad[n].seen, wheel_steers[n],
+                       u ? (u->bt ? "bt" : "usb") : "none", u ? u->num[UF_FIRE] + 1 : 0, u ? u->num[UF_GREEN] + 1 : 0);
+            }
+            xl_dbg("[wheel] driving p1 %d p2 %d  trig %d %d  stick %02x %02x  clicks %d %d\r\n",
+                   vcs_port_driving(0), vcs_port_driving(1), in.trig[0], in.trig[1],
+                   in.stick[0], in.stick[1], wheel_clicks[0], wheel_clicks[1]);
+        }
+    }
+#endif
 
 
     /* MENU held 1 s: leave the game. A press already down when the game
@@ -1463,7 +1570,15 @@ static uint8_t menu_sound(uint8_t b) {
 
 #ifdef A8_USB_HOST
 /* The USB pads and keyboard in the menus (the Fruit Jam's and the XL's). */
+/* The last menu read's BACK came from a pad's Red alone (its second
+ * button: back in the pages under the game list), not MENU, HOME, START +
+ * SELECT or the keyboard's Esc - the game list opens Game Settings with it
+ * instead of leaving Atari 8 (2026-12-19). */
+static bool menu_back_soft = false;
+bool a8_input_menu_back_soft(void) { return menu_back_soft; }
+
 static uint8_t menu_usb(uint8_t b) {
+    const bool hard_back = (b & A8M_BACK) != 0;      /* (MENU, HOME, START + SELECT: before this) */
     /* the pad's A: OK; B and the keyboard's Esc / Backspace: back; X: Game
      * Settings (Green on the other devices); Enter: OK */
     /* (player 2's pad too: D-pad / stick, A, B, X, Start as player 1's) */
@@ -1496,10 +1611,13 @@ static uint8_t menu_usb(uint8_t b) {
     const bool k_back = usb_pads_keyboard() && (usb_kbd_has(0x29) || usb_kbd_has(0x2A));
     if (u & A8U_A) b |= A8M_OK;
     if (((u & A8U_B) && !(u & A8U_A)) || k_back) { b &= ~A8M_OK; b |= A8M_BACK; }
+    menu_back_soft = (b & A8M_BACK) && !hard_back && !k_back;
     if (u & A8U_X) b |= A8M_GREEN;
     if (usb_pads_keyboard() && (usb_kbd_has(0x28) || usb_kbd_has(0x58))) b |= A8M_OK;
     return b;
 }
+#else
+bool a8_input_menu_back_soft(void) { return false; }
 #endif
 
 #if defined(PICO_FRUITJAM) && !defined(PICO_XL)
@@ -1581,7 +1699,13 @@ uint8_t a8_input_menu(void) {
     if (port_fire(1)) b |= A8M_OK;           /* (a joystick on port 2 too) */
     {   /* the pads' Start + Select / the keyboard's F12: back, as in a game */
         const uint32_t u = padb(0);
-        if (((u & A8U_START) && (u & A8U_SELECT)) || ((usb_kbd_buttons() | u | padb_others()) & A8U_MENU)) b |= A8M_BACK;
+        /* (START + SELECT on any pad: USB pad 2's, the BT pads' too, 2026-12-19) */
+        bool combo = (u & A8U_START) && (u & A8U_SELECT);
+        for (int n = 1; n < USB_PADS_MAX; n++) {
+            const uint32_t o = padb(n);
+            if ((o & A8U_START) && (o & A8U_SELECT)) combo = true;
+        }
+        if (combo || ((usb_kbd_buttons() | u | padb_others()) & A8U_MENU)) b |= A8M_BACK;
         else if (u & A8U_START) b |= A8M_OK;
         else if (u & A8U_SELECT) b |= A8M_ALT;
     }
@@ -1739,5 +1863,17 @@ int a8_input_pad_battery(int bt) {
 #else
     (void)bt;
     return -1;
+#endif
+}
+
+int a8_input_wheel_take(int player) {
+#ifdef A8_USB_HOST
+    if (player < 0 || player > 3) return 0;
+    const int c = wheel_clicks[player];
+    wheel_clicks[player] = 0;
+    return c;
+#else
+    (void)player;
+    return 0;
 #endif
 }

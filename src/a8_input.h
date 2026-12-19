@@ -14,6 +14,9 @@
 #define A8M_BACK  0x20
 #define A8M_ALT   0x40     /* SELECT: start the game as a 400/800 */
 #define A8M_GREEN 0x80     /* Green: the game's Game Settings (a8_gamecfg.cpp) */
+/* the last a8_input_menu()'s A8M_BACK was a pad's Red alone (back in a
+ * page; the game list: Game Settings, not leaving Atari 8) */
+bool a8_input_menu_back_soft(void);
 /* (the Duo XL and the Quad: their Green button is the first slot - FIRE,
  * OK - and Red the second, 2026-12-19, as the adapter's button 0; the
  * slots' names on screen swapped to match) */
@@ -110,3 +113,7 @@ bool    a8_input_battery(int *pct, bool *charging, bool *full);
 /* a pad's own battery (A8_BLE: BT pad n - 0, 1 - as its pad reports it,
  * bridge 1.37+): 0-100, -1 not known */
 int     a8_input_pad_battery(int bt);
+/* A driving controller over USB / BT (an iCode adapter's wheel, 2026-12-19):
+ * the clicks it turned for player n (0-3) since the last call, + = its X
+ * up; cleared. Only while that player's 2600 port is a driving controller. */
+int     a8_input_wheel_take(int player);

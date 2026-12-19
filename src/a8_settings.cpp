@@ -258,7 +258,9 @@ static void fruitjam_apply(bool saved) {
 
 static void save(void);
 static bool bt_multi = true;
-static bool menu_music = true;                       /* Settings > Menu music */                         /* Two-pad BT devices: both (a8_settings.h) */
+static bool menu_music = true;                       /* Settings > Menu music */
+static uint8_t list_style = A8_LIST_ROWS;            /* Settings > List style (a8_settings.h) */
+int a8_settings_list_style(void) { return list_style; }                         /* Two-pad BT devices: both (a8_settings.h) */
 bool a8_settings_bt_multi(void) { return bt_multi; }
 void a8_settings_set_bt_multi(bool on) {
     if (on == bt_multi) return;
@@ -273,8 +275,11 @@ void a8_settings_load(void) {
         memcpy(&m, a8_flash_read(A8_SETTINGS_PHYS) + MORE_AT, sizeof(m));
         if (m.magic == MORE_MAGIC && m.check == more_check(m) && m.game_screen < A8_GAMESCRS)
             a8_settings.game_screen = m.game_screen;
-        if (m.magic == MORE_MAGIC && m.check == more_check(m) && m.spare[0])
-            a8_settings.list_tab = m.spare[0] - 1;       /* (0: none saved - All) */
+        if (m.magic == MORE_MAGIC && m.check == more_check(m) && (m.spare[0] & 0x3F))
+            a8_settings.list_tab = (m.spare[0] & 0x3F) - 1;   /* (0: none saved - All) */
+        /* (List style 3 cards: spare[0]'s bit 6 - the tab + 1 is 6 at most) */
+        if (m.magic == MORE_MAGIC && m.check == more_check(m))
+            list_style = (m.spare[0] & 0x40) ? A8_LIST_CARDS : A8_LIST_ROWS;
         /* Settings > Players: spare[1..5], a player + 2 (1: none; 0: none
          * saved - as it comes) */
         if (m.magic == MORE_MAGIC && m.check == more_check(m))
@@ -365,6 +370,7 @@ static void save(void) {
     m.magic = MORE_MAGIC;
     m.game_screen = (uint8_t)a8_settings.game_screen;
     m.spare[0] = (uint8_t)(a8_settings.list_tab + 1);  /* the game list's tab */
+    if (list_style == A8_LIST_CARDS) m.spare[0] |= 0x40;   /* List style: 3 cards */
     for (int i = 0; i < A8_SRC_BT1; i++) m.spare[1 + i] = (uint8_t)(a8_settings_player(i) + 2);   /* Players */
     m.spare[6] = (uint8_t)((a8_settings_player(A8_SRC_BT1) + 2) | ((a8_settings_player(A8_SRC_BT2) + 2) << 4));
     if (!bt_multi) m.spare[6] |= 0x08;                 /* Two-pad BT devices: off */
@@ -609,6 +615,30 @@ const char *a8_settings_players_name(int preset) {
     return preset >= 0 && preset < A8_PLAYER_PRESETS ? N[preset] : "";
 }
 
+/* The game list's icons (2026-12-19): the game's own Game Settings saved
+ * (more than a favourite; a Thumbstick that is only the database's default
+ * doesn't count) and the controller its Thumbstick is set to. */
+uint8_t a8_settings_path_info(const char *path) {
+    uint32_t h = 2166136261u;                     /* (as a8_settings_set_game) */
+    for (const char *p = path; *p; p++) h = (h ^ (uint8_t)tolower((unsigned char)*p)) * 16777619u;
+    GameCfg g;
+    if (cur_set && h == this_game) g = cur;
+    else {
+        const StoredCfgs *c = flash_cfgs();
+        if (!c) return 0;
+        uint32_t i = 0;
+        while (i < c->count && c->cfg[i].hash != h) i++;
+        if (i == c->count) return 0;
+        g = c->cfg[i];
+    }
+    const uint8_t stick = (g.flags & CFG_STICK_SET) ? 0 : CFG_STICK_MODES;   /* (a default's: not its own) */
+    bool custom = (g.flags & CFG_SETTINGS & ~stick) || g.ofs || g.scale || (g.spare & ~CFG2_FAV);
+    for (uint8_t b : g.btn) if (b != A8_ACT_DEFAULT) custom = true;
+    const uint8_t type = (g.flags & CFG_PADDLE) ? A8_GI_PADDLE : (g.flags & CFG_DRIVING) ? A8_GI_DRIVING
+                       : (g.flags & CFG_TRAK) ? A8_GI_TRAK : (g.flags & CFG_STICK_SET) ? A8_GI_STICK : A8_GI_NONE;
+    return (uint8_t)((custom ? A8_GI_CUSTOM : 0) | type);
+}
+
 bool a8_settings_path_fav(const char *path) {
     uint32_t h = 2166136261u;                     /* (as a8_settings_set_game) */
     for (const char *p = path; *p; p++) h = (h ^ (uint8_t)tolower((unsigned char)*p)) * 16777619u;
@@ -753,7 +783,7 @@ void a8_settings_save_game(void) {
 
 /* The rows, in the order shown; which there are depends on the device. */
 enum { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_MACHINE, ROW_TV, ROW_PADDLES, ROW_SCALE, ROW_TEST, ROW_BACK,
-       ROW_SOUND, ROW_SCREEN, ROW_GAMESCR, ROW_PLAYERS, ROW_CONTROLLERS, ROW_MUSIC };
+       ROW_SOUND, ROW_SCREEN, ROW_GAMESCR, ROW_PLAYERS, ROW_CONTROLLERS, ROW_MUSIC, ROW_LISTSTYLE };
 #if defined(PICO_XL)
 /* (the Fruit Jam's, and Paddle sensitivity: the XL has paddle ports) */
 /* (Players, 2026-12-18: which player each controller is - its own page) */
@@ -789,13 +819,13 @@ static const int ROWS = sizeof(ROW_LIST) / sizeof(ROW_LIST[0]);
  * short enough to leave room for the value (26 characters a row). */
 static const char *const NAMES[] = { "Keyboard", "FPS display", "Volume", "Machine", "TV system",
                                      "Paddles", "Scale", "Controller test", "Back", "Sound", "Screen", "Game scr.",
-                                     "Players", "Controllers", "Music" };
+                                     "Players", "Controllers", "Music", "List" };
 static const int ROW_H = 10, LIST_Y = 10, SHOWN = 7, PANEL_W = 160, FONT = 1, TEXT_X = 2;
 #else
 static const char *const NAMES[] = { "Onscreen keyboard", "FPS display", "Volume", "Default machine", "TV system",
                                      "Paddle sensitivity", "Scale", "Controller test", "Back",
                                      "Sound output", "Screen mode", "Game screen", "Player gamepad assignment",
-                                     "Controllers", "Menu music" };
+                                     "Controllers", "Menu music", "List style" };
 #if defined(PICO_XL)
 /* (13 rows from 28, 15 px: to 223, the footer under them; 12 of 16 px from 32 until Players) */
 /* (14 rows of 14 px with Menu music: to 224, the footer to 240) */
@@ -832,6 +862,7 @@ static void value_text(int row, char *buf, size_t cap) {
     case ROW_SOUND:    snprintf(buf, cap, "%s", a8_settings_sound_name(a8_settings.sound_out)); break;
     case ROW_GAMESCR:  snprintf(buf, cap, "%s", GAMESCR_NAMES[a8_settings.game_screen]); break;
     case ROW_MUSIC:    snprintf(buf, cap, "%s", menu_music ? "On" : "Off"); break;
+    case ROW_LISTSTYLE: snprintf(buf, cap, "%s", list_style == A8_LIST_CARDS ? "3 cards" : "5 rows"); break;
     case ROW_PLAYERS: {                      /* "as it comes", or "Custom" */
         bool same = true;
         for (int i = 0; i < A8_SRCS; i++) same = same && a8_settings_player(i) == a8_settings_player_default(i);
@@ -997,6 +1028,7 @@ static bool change(int row, int dir) {
     case ROW_KEYBOARD: a8_settings.keyboard = (a8_settings.keyboard + dir + A8_KBD_MODES) % A8_KBD_MODES; return true;
     case ROW_FPS:      a8_settings.fps = !a8_settings.fps; return true;
     case ROW_MUSIC:    menu_music = !menu_music; pico_audio_menu_music_set(menu_music); return true;
+    case ROW_LISTSTYLE: list_style = list_style == A8_LIST_CARDS ? A8_LIST_ROWS : A8_LIST_CARDS; return true;
     case ROW_MACHINE:  a8_settings.machine_800 = !a8_settings.machine_800; return true;
     case ROW_TV:       a8_settings.pal = !a8_settings.pal; return true;
     case ROW_SCALE:    a8_settings.scale = (a8_settings.scale + dir + A8_SCREEN_SCALES) % A8_SCREEN_SCALES; return true;
@@ -1402,8 +1434,13 @@ static void tab_init(void) {
 #ifdef A8_HDMI
     pend_mode = a8_display_hdmi_mode();      /* (Screen mode shows the one in use) */
 #endif
-    for (int i = 0; i < ROWS && tab_n < 24; i++)
+    for (int i = 0; i < ROWS && tab_n < 24; i++) {
         if (ROW_LIST[i] != ROW_BACK) tab_list[tab_n++] = ROW_LIST[i];
+#ifdef A8_UI_FONTS
+        /* (List style: the gear tab's only - the Settings screen's rows fill it) */
+        if (ROW_LIST[i] == ROW_MUSIC && tab_n < 24) tab_list[tab_n++] = ROW_LISTSTYLE;
+#endif
+    }
 }
 static bool tab_page(int row) { return row == ROW_PLAYERS || row == ROW_TEST || row == ROW_CONTROLLERS; }
 int a8_settings_tab_rows(void) { tab_init(); return tab_n; }
