@@ -97,11 +97,17 @@ enum { A8_PLAYERS_DEFAULT, A8_PLAYERS_SWAP, A8_PLAYERS_USB34, A8_PLAYER_PRESETS 
 int  a8_settings_player(int src);                 /* the map for every game */
 int  a8_settings_player_default(int src);         /* ... as it comes */
 void a8_settings_set_player(int src, int player);
+/* Settings > Controllers > Two-pad BT devices (2026-12-19): a BT device
+ * with two pads' reports (the Duo XL as a BT pad) as BT pad 1 and 2 - on;
+ * off: its first pad only, the other BT slot free for another pad. */
+bool a8_settings_bt_multi(void);
+void a8_settings_set_bt_multi(bool on);
 int  a8_settings_player_of(int src);              /* this game's: its preset applied */
 int  a8_settings_game_players(void);              /* A8_PLAYERS_* */
 void a8_settings_set_game_players(int preset);
 const char *a8_settings_players_name(int preset);
 void a8_settings_players_screen(void);            /* Settings > Players (saves nothing: the caller) */
+void a8_settings_controllers_screen(void);        /* Settings > Controllers: pairing, a pad's buttons, Controller test */
 bool a8_settings_path_fav(const char *path);
 void a8_settings_set_game_stick_off(bool on);
 void a8_settings_save_game(void);              /* ... the game ends (if it changed) */

@@ -81,6 +81,13 @@ static uint8_t *ble_map = nullptr;
 static bool ble_map_heap = false;                           /* (malloc'd: free it) */
 static uint8_t ble_map_got[InputFrame::PAD_MAP_MAX / 64];   /* chunks received (a bit each) */
 static int8_t ble_map_slot = -1;                            /* whose map is in it, -1 none */
+static volatile int8_t ble_mounted_last = -1;               /* the slot last mounted (the pairing screen) */
+/* A device with two pads' reports (the Duo XL as a BT pad: a mouse and two
+ * gamepads, report IDs 1, 2, 3) in bridge slot s: its second pad as the
+ * other BT pad - usb_pads BLE_PAD0 + 1 - s - while the bridge's other slot
+ * is free (Settings > Controllers > Two-pad BT devices, 2026-12-19). The
+ * slot whose second pad is mounted so, -1 none. */
+static int8_t ble_extra_of = -1;
 /* The pairing scan's list: only while the pairing screen is up (the same
  * way: the menus' scratch, or the heap). nullptr: the results are ignored. */
 static const int BLE_RES_N = 12;
@@ -140,6 +147,11 @@ static void ble_start(void) {
 }
 
 static void ble_unmount(int s) {
+    /* (slot s's second pad, or one in slot s's place: gone too) */
+    if (ble_extra_of == s || ble_extra_of == 1 - s) {
+        usb_pads_ext_umount(BLE_PAD0 + 1 - ble_extra_of);
+        ble_extra_of = -1;
+    }
     if (ble_map_slot == s) ble_map_release();
     if (ble.slot[s].mounted) usb_pads_ext_umount(BLE_PAD0 + s);
     ble.slot[s].mounted = false;
@@ -285,6 +297,20 @@ static void ble_frame(const InputFrame &f) {
         for (int k = 0; k < chunks; k++) if (!(ble_map_got[k >> 3] & (1u << (k & 7)))) return;
         sl.expecting = false;
         sl.mounted = usb_pads_ext_mount(BLE_PAD0 + s, sl.vid, sl.pid, ble_map, sl.map_len);
+        if (sl.mounted) ble_mounted_last = (int8_t)s;
+        /* its second pad, if it has one, as the other BT pad - the other
+         * slot free (no pad in it, none coming) */
+        const int o = 1 - s;
+        if (sl.mounted && a8_settings_bt_multi() && ble_extra_of < 0 && !ble.slot[o].mounted &&
+            !ble.slot[o].expecting && !(ble.cflags & (InputFrame::CENTRAL_FLAG_SLOT0 << o)) &&
+            usb_pads_ext_mount_skip(BLE_PAD0 + o, sl.vid, sl.pid, ble_map, sl.map_len,
+                                    usb_pads_ext_report_id(BLE_PAD0 + s))) {
+            ble_extra_of = (int8_t)s;
+            Serial.printf("[ble] pad %d's second pad: BT pad %d%c", s + 1, o + 1, 10);
+#ifdef PICO_XL
+            xl_dbg("[ble] pad %d's second pad: BT pad %d\r\n", s + 1, o + 1);
+#endif
+        }
         ble_map_release();
         return;
     }
@@ -299,6 +325,7 @@ static void ble_frame(const InputFrame &f) {
         sl.rep_next++;
         if (sl.rep_next * 8 >= len) {
             usb_pads_ext_report(BLE_PAD0 + s, sl.rep, (uint16_t)len);
+            if (ble_extra_of == s) usb_pads_ext_report(BLE_PAD0 + 1 - s, sl.rep, (uint16_t)len);   /* (its own ID: the pad takes only its reports) */
             sl.rep_next = -1;
         }
     }
@@ -350,6 +377,19 @@ static void ble_poll(void) {
         ble.status_ms = 0;
         ble.cflags = 0;
         ble.nbonds = -1;
+    }
+    /* Two-pad BT devices switched: off - the second pad goes; on - the
+     * device's pad again (its map: RESEND below), its second pad with it */
+    static bool multi_was = true;
+    if (a8_settings_bt_multi() != multi_was) {
+        multi_was = a8_settings_bt_multi();
+        if (!multi_was && ble_extra_of >= 0) {
+            usb_pads_ext_umount(BLE_PAD0 + 1 - ble_extra_of);
+            ble_extra_of = -1;
+        }
+        if (multi_was)
+            for (int s = 0; s < InputFrame::MAX_CENTRAL_PADS; s++)
+                if (ble.slot[s].mounted && !ble.slot[1 - s].mounted && !ble.slot[1 - s].expecting) { ble_unmount(s); break; }
     }
     if (!ble_present() || !ble_fw_ok()) return;
     /* central mode: asked for (it restarts into it, ~1 s), then kept */
@@ -451,7 +491,9 @@ static const char *ble_state_text(void) {
     return "";
 }
 
-static void ble_pair_screen_run(void) {
+/* true: a pad paired */
+static bool ble_pair_screen_run(void) {
+    bool paired = false;
     ble_title("PAIR A BLUETOOTH PAD");
     ble_line(30, TFT_CYAN, "Put the pad in pairing mode:");
     ble_hint("Xbox: hold the pair button. 8BitDo: its BLE mode.",
@@ -512,7 +554,7 @@ static void ble_pair_screen_run(void) {
             ble_line(30, rc == 0 ? TFT_GREEN : TFT_RED, rc < 0 ? "No answer." : rc < 6 ? ERR[rc] : "Failed.");
             ble.nbonds = -1;                 /* (the list again) */
             for (uint32_t t1 = millis(); millis() - t1 < 1500; ) { a8_input_menu(); delay(10); }
-            if (rc == 0) break;
+            if (rc == 0) { paired = true; break; }
             ble_line(30, TFT_CYAN, "Put the pad in pairing mode:");
             ble_send_cmd(InputFrame::BLE_CMD_SCAN, 1);
             prev = 0xFF;
@@ -522,6 +564,7 @@ static void ble_pair_screen_run(void) {
     }
     ble_send_cmd(InputFrame::BLE_CMD_SCAN, 0);
     while (a8_input_menu() & (A8M_BACK | A8M_OK)) delay(10);
+    return paired;
 }
 
 /* (the scan's list only while this screen is up: ble_res above) */
@@ -537,16 +580,41 @@ static void ble_pair_screen(void) {
     }
     memset(r, 0, BLE_RES_N * sizeof(BleResult));
     ble_res = r;
-    ble_pair_screen_run();
+    ble_mounted_last = -1;
+    const bool paired = ble_pair_screen_run();
     ble_res = nullptr;
     if (heap) free(r);
+    if (!paired) return;
+    /* (no profile yet - a BT pad's own, a8_usbmap: "bt:" - its buttons now?
+     * Its map comes a moment after the pairing: up to 5 s for it) */
+    for (uint32_t t = millis(); ble_mounted_last < 0 && millis() - t < 5000; ) { a8_input_menu(); delay(10); }
+    const int s = ble_mounted_last;
+    if (s < 0 || usbmap_of(BLE_PAD0 + s)) return;
+    ble_title("PAIRED");
+    char t[48];
+    snprintf(t, sizeof(t), "Paired as BT pad %d.", s + 1);
+    ble_line(30, TFT_GREEN, t);
+    ble_line(30 + BLE_RH, TFT_WHITE, "Set up its buttons now?");
+    ble_hint("Without: its buttons by their HID numbers.", "OK: set up    MENU / back: later");
+    while (a8_input_menu() & (A8M_BACK | A8M_OK)) delay(10);
+    for (;;) {
+        const uint8_t b = a8_input_menu();
+        if (b & A8M_BACK) { while (a8_input_menu() & A8M_BACK) delay(10); return; }
+        if (b & A8M_OK) break;
+        delay(10);
+    }
+    while (a8_input_menu() & A8M_OK) delay(10);
+    a8_usbmap_screen_pad(BLE_PAD0 + s);
 }
+
+/* Settings > Controllers > Pair a Bluetooth pad */
+void a8_ble_pair_screen(void) { ble_pair_screen(); }
 
 void a8_ble_screen(void) {
     for (;;) {
         ble_title("BLUETOOTH PADS");
         ble_hint("OK on a pad: forget it. BT 1 / 2: connected as.",
-                 "Settings > Players: which player each BT pad is.");
+                 "Player gamepad assignment: which player each is.");
         int sel = 0, confirm = -1;
         uint8_t prev = 0xFF;
         uint32_t drawn = 0;
@@ -581,6 +649,7 @@ void a8_ble_screen(void) {
                         const BleBond &bd = ble.bond[i];
                         snprintf(l, sizeof(l), "%s", bd.name[0] ? bd.name : "(no name)");
                         if (confirm == i) { snprintf(r, sizeof(r), "OK: forget"); rc = TFT_RED; }
+                        else if (bd.slot >= 0 && ble_extra_of == bd.slot) snprintf(r, sizeof(r), "BT 1 + 2");
                         else if (bd.slot >= 0) snprintf(r, sizeof(r), "BT %d", bd.slot + 1);
                     } else if (i == PAIR) snprintf(l, sizeof(l), "Pair a new pad");
                     else if (i == BACK) snprintf(l, sizeof(l), "Back");

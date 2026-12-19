@@ -88,6 +88,10 @@ bool           usb_pads_kbd_has(uint8_t usage);   /* that key held */
  * IDs), and its leaving. */
 bool     usb_pads_ext_mount(int n, uint16_t vid, uint16_t pid, const uint8_t *desc, uint16_t len);
 void     usb_pads_ext_report(int n, const uint8_t *r, uint16_t len);
+/* (a device with two pads' reports - the Duo XL as a BT pad - its second
+ * pad: the map's pad whose report ID isn't skip_id; its report ID) */
+bool     usb_pads_ext_mount_skip(int n, uint16_t vid, uint16_t pid, const uint8_t *desc, uint16_t len, int skip_id);
+int      usb_pads_ext_report_id(int n);
 void     usb_pads_ext_umount(int n);
 /* Counts mounts / unmounts: changed = something connected or left. */
 uint32_t usb_pads_events(void);

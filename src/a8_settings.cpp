@@ -256,6 +256,15 @@ static void fruitjam_apply(bool saved) {
 }
 #endif
 
+static void save(void);
+static bool bt_multi = true;                         /* Two-pad BT devices: both (a8_settings.h) */
+bool a8_settings_bt_multi(void) { return bt_multi; }
+void a8_settings_set_bt_multi(bool on) {
+    if (on == bt_multi) return;
+    bt_multi = on;
+    save();
+}
+
 void a8_settings_load(void) {
     load_games();
     {
@@ -277,6 +286,13 @@ void a8_settings_load(void) {
                 const int v = (m.spare[6] >> (4 * i)) & 0x0F;
                 if (v && v <= 5) a8_settings_set_player(A8_SRC_BT1 + i, v - 2);
             }
+        /* (Two-pad BT devices off: spare[6]'s bit 3 - BT 1's nibble, whose
+         * players take 0..5: an older build reads it as none saved) */
+        if (m.magic == MORE_MAGIC && m.check == more_check(m)) {
+            bt_multi = !(m.spare[6] & 0x08);
+            const int v = m.spare[6] & 0x07;
+            if (v && v <= 5) a8_settings_set_player(A8_SRC_BT1, v - 2);
+        }
     }
     Stored s;
     memcpy(&s, a8_flash_read(A8_SETTINGS_PHYS), sizeof(s));
@@ -345,6 +361,7 @@ static void save(void) {
     m.spare[0] = (uint8_t)(a8_settings.list_tab + 1);  /* the game list's tab */
     for (int i = 0; i < A8_SRC_BT1; i++) m.spare[1 + i] = (uint8_t)(a8_settings_player(i) + 2);   /* Players */
     m.spare[6] = (uint8_t)((a8_settings_player(A8_SRC_BT1) + 2) | ((a8_settings_player(A8_SRC_BT2) + 2) << 4));
+    if (!bt_multi) m.spare[6] |= 0x08;                 /* Two-pad BT devices: off */
     m.check = more_check(m);
     memcpy(sector + MORE_AT, &m, sizeof(m));
     /* the saved records, but the current game's as it is now (at the end:
@@ -729,12 +746,14 @@ void a8_settings_save_game(void) {
 
 /* The rows, in the order shown; which there are depends on the device. */
 enum { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_MACHINE, ROW_TV, ROW_PADDLES, ROW_SCALE, ROW_TEST, ROW_BACK,
-       ROW_SOUND, ROW_SCREEN, ROW_GAMESCR, ROW_PLAYERS };
+       ROW_SOUND, ROW_SCREEN, ROW_GAMESCR, ROW_PLAYERS, ROW_CONTROLLERS };
 #if defined(PICO_XL)
 /* (the Fruit Jam's, and Paddle sensitivity: the XL has paddle ports) */
 /* (Players, 2026-12-18: which player each controller is - its own page) */
+/* (Controllers, 2026-12-19: pairing, the pads' buttons and Controller test
+ * on a page of their own - Players only who plays which) */
 static const int ROW_LIST[] = { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_SOUND, ROW_GAMESCR, ROW_SCREEN,
-                                ROW_SCALE, ROW_MACHINE, ROW_TV, ROW_PADDLES, ROW_PLAYERS, ROW_TEST, ROW_BACK };
+                                ROW_SCALE, ROW_MACHINE, ROW_TV, ROW_PADDLES, ROW_PLAYERS, ROW_CONTROLLERS, ROW_BACK };
 #elif defined(PICO_FRUITJAM) && defined(A8_HDMI)
 static const int ROW_LIST[] = { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_SOUND, ROW_SCREEN, ROW_SCALE,
                                 ROW_MACHINE, ROW_TV, ROW_TEST, ROW_BACK };
@@ -757,12 +776,13 @@ static const int ROWS = sizeof(ROW_LIST) / sizeof(ROW_LIST[0]);
  * short enough to leave room for the value (26 characters a row). */
 static const char *const NAMES[] = { "Keyboard", "FPS display", "Volume", "Machine", "TV system",
                                      "Paddles", "Scale", "Controller test", "Back", "Sound", "Screen", "Game scr.",
-                                     "Players" };
+                                     "Players", "Controllers" };
 static const int ROW_H = 10, LIST_Y = 10, SHOWN = 7, PANEL_W = 160, FONT = 1, TEXT_X = 2;
 #else
 static const char *const NAMES[] = { "Keyboard", "FPS display", "Volume", "Default machine", "TV system",
                                      "Paddle sensitivity", "Scale", "Controller test", "Back",
-                                     "Sound output", "Screen mode", "Game screen", "Players" };
+                                     "Sound output", "Screen mode", "Game screen", "Player gamepad assignment",
+                                     "Controllers" };
 #if defined(PICO_XL)
 /* (13 rows from 28, 15 px: to 223, the footer under them; 12 of 16 px from 32 until Players) */
 static const int ROW_H = 15, LIST_Y = 28, SHOWN = ROWS, PANEL_W = 320, FONT = 2, TEXT_X = 16;   /* (12 rows, to 224; was 17: 11 rows) */
@@ -1044,10 +1064,11 @@ void a8_settings_screen(void) {
                     continue;
                 }
             }
-            else if (row == ROW_TEST) {
+            else if (row == ROW_TEST || row == ROW_CONTROLLERS) {
                 if (pressed & A8M_OK) {
                     while (a8_input_menu() & A8M_OK) delay(10);
-                    a8_ctltest_screen();
+                    if (row == ROW_TEST) a8_ctltest_screen();
+                    else a8_settings_controllers_screen();
                     draw_screen(sel);
                     prev = 0xFF;                 /* MENU still down: not a "back" */
                     continue;
@@ -1085,24 +1106,23 @@ void a8_settings_players_screen(void) {
     /* (the BT pads, and their Bluetooth pads page - a8_ble.h - where
      * there's the ESP32-C3: A8_BLE) */
 #ifdef A8_BLE
-    const int NSRC = A8_SRCS, BTPADS = NSRC + 1;
+    const int NSRC = A8_SRCS;
 #else
-    const int NSRC = A8_SRC_BT1, BTPADS = -1;
+    const int NSRC = A8_SRC_BT1;
 #endif
+    /* (the pads' buttons and the BT pads' pairing: Settings > Controllers
+     * since 2026-12-19 - this page only who plays which) */
+    const int BTPADS = -1;
     static const char *const P_NAMES[5] = { "None", "Player 1", "Player 2", "Player 3", "Player 4" };
     /* (+ Set up a USB pad - its buttons, a8_usbmap.h - where there are USB
      * ports; + Back) */
-#ifdef A8_USBMAP
-    const int SETUP = NSRC, BACK = NSRC + 1 + (BTPADS >= 0);
-#else
     const int SETUP = -1, BACK = NSRC;
-#endif
     const int N = BACK + 1;
     TFT_eSPI &tft = a8_tft();
 #ifdef PICO_TINY_SCREEN
     const int rh = 10, y0 = 10, tx = 2, font = 1, w = 160;
 #elif defined(A8_BLE)
-    const int rh = 17, y0 = 30, tx = 16, font = 2, w = 320;   /* (ten rows) */
+    const int rh = 20, y0 = 30, tx = 16, font = 2, w = 320;   /* (eight rows; ten of 17 px with set-up and pairing) */
 #else
     const int rh = 22, y0 = 34, tx = 16, font = 2, w = 320;
 #endif
@@ -1134,16 +1154,16 @@ void a8_settings_players_screen(void) {
         tft.drawFastHLine(0, 8, w, COL_HINT);
 #else
         tft.setCursor(8, 6);
-        tft.print("PLAYERS");
+        tft.print("PLAYER GAMEPAD ASSIGNMENT");
         tft.drawFastHLine(0, 25, w, COL_HINT);
 #endif
         for (int i = 0; i < N; i++) row(i, i == sel);
 #ifndef PICO_TINY_SCREEN
         tft.setTextFont(1);
         tft.setTextColor(COL_HINT, COL_BG);
-        tft.setCursor(8, y0 + N * rh + (BTPADS >= 0 ? 2 : 8));
+        tft.setCursor(8, y0 + N * rh + 4);
         tft.print("Players 3 and 4: 400/800 and 5200 games only.");
-        tft.setCursor(8, y0 + N * rh + (BTPADS >= 0 ? 12 : 20));
+        tft.setCursor(8, y0 + N * rh + 14);
         tft.print("A game can change these: Game Settings > Players.");
         tft.setTextFont(2);
         tft.setCursor(8, 222);
@@ -1192,4 +1212,161 @@ void a8_settings_players_screen(void) {
         delay(10);
     }
     while (a8_input_menu() & (A8M_BACK | A8M_OK)) delay(10);
+}
+
+/* ---- Settings > Controllers (2026-12-19) --------------------------------
+ * The controllers themselves, apart from who plays which (Player gamepad
+ * assignment): pair a Bluetooth pad (then its buttons' set-up, if it has
+ * no profile), the paired ones (forget), a pad's buttons (from a list:
+ * USB pad 1, 2, BT pad 1, 2), Controller test. */
+
+/* A page of rows: the title, rows (name, value on the right), the hint
+ * lines; OK on a row returns it, MENU / back -1. */
+static int list_page(const char *title, int n, int sel, void (*text)(int i, char *name, char *value, uint16_t *col),
+                     const char *hint1, const char *hint2) {
+    TFT_eSPI &tft = a8_tft();
+#ifdef PICO_TINY_SCREEN
+    const int rh = 10, y0 = 10, tx = 2, font = 1, w = 160;
+#else
+    const int rh = 22, y0 = 34, tx = 16, font = 2, w = 320;
+#endif
+    char last[8][72] = {};                   /* (a row drawn again only when it changed) */
+    auto row = [&](int i, bool on) {
+        const int y = y0 + i * rh;
+        const uint16_t bg = on ? COL_SEL_BG : COL_BG;
+        char nm[40] = "", v[24] = "";
+        uint16_t c = COL_VALUE;
+        text(i, nm, v, &c);
+        if (i < 8) {
+            char key[72];
+            snprintf(key, sizeof(key), "%d%04x|%s|%s", on, c, nm, v);
+            if (!strcmp(key, last[i])) return;
+            strcpy(last[i], key);
+        }
+        tft.fillRect(0, y, w, rh, bg);
+        tft.setTextFont(font);
+        tft.setTextColor(COL_TEXT, bg);
+        tft.setCursor(tx, y + (font == 1 ? 1 : (rh - 16) / 2 + 1));
+        tft.print(nm);
+        if (v[0]) {
+            tft.setTextColor(on ? COL_TEXT : c, bg);
+            tft.setCursor(w - tx - tft.textWidth(v), y + (font == 1 ? 1 : (rh - 16) / 2 + 1));
+            tft.print(v);
+        }
+    };
+    tft.fillScreen(COL_BG);
+    tft.setTextWrap(false);
+    tft.setTextFont(font);
+    tft.setTextColor(COL_TITLE, COL_BG);
+#ifdef PICO_TINY_SCREEN
+    tft.setCursor(tx, 0);
+    tft.print(title);
+    tft.drawFastHLine(0, 8, w, COL_HINT);
+#else
+    tft.setCursor(8, 6);
+    tft.print(title);
+    tft.drawFastHLine(0, 25, w, COL_HINT);
+#endif
+    for (int i = 0; i < n; i++) row(i, i == sel);
+#ifndef PICO_TINY_SCREEN
+    tft.setTextFont(1);
+    tft.setTextColor(COL_HINT, COL_BG);
+    if (hint1) { tft.setCursor(8, y0 + n * rh + 6); tft.print(hint1); }
+    if (hint2) { tft.setCursor(8, y0 + n * rh + 16); tft.print(hint2); }
+    tft.setTextFont(2);
+    tft.setCursor(8, 222);
+    tft.print("FIRE: open    MENU: back");
+#endif
+    for (uint32_t t0 = millis(); a8_input_menu() && millis() - t0 < 1000; ) delay(10);
+    uint8_t prev = 0xFF;
+    uint32_t redraw = millis();
+    for (;;) {
+        const uint8_t b = a8_input_menu(), pressed = b & ~prev;
+        prev = b;
+        const int old = sel;
+        if (pressed & A8M_UP)   sel = sel > 0 ? sel - 1 : n - 1;
+        if (pressed & A8M_DOWN) sel = sel < n - 1 ? sel + 1 : 0;
+        if (sel != old) { row(old, false); row(sel, true); }
+        if (millis() - redraw > 500) {           /* (a pad connecting meanwhile) */
+            redraw = millis();
+            for (int i = 0; i < n; i++) row(i, i == sel);
+        }
+        if (pressed & A8M_OK) { while (a8_input_menu() & A8M_OK) delay(10); return sel; }
+        if (pressed & A8M_BACK) { while (a8_input_menu() & A8M_BACK) delay(10); return -1; }
+        delay(10);
+    }
+}
+
+#ifdef A8_USBMAP
+/* Set up a pad's buttons: which pad (usb_pads 0, 1 USB, 2, 3 BT) */
+static int pads_n(void) {
+#ifdef A8_BLE
+    return 4;
+#else
+    return 2;
+#endif
+}
+static void pads_text(int i, char *name, char *value, uint16_t *col) {
+    if (i == pads_n()) { strcpy(name, "Back"); return; }
+    snprintf(name, 40, "%s pad %d", i < 2 ? "USB" : "BT", i % 2 + 1);
+    A8UsbDiag d;
+    a8_input_usb_diag(&d);
+    if (!d.pad[i]) { strcpy(value, "not connected"); *col = COL_HINT; return; }
+    snprintf(value, 24, "%04x:%04x %s", d.vid[i], d.pid[i], d.mapped[i] ? "set up" : "default");
+    *col = d.mapped[i] ? TFT_GREEN : COL_VALUE;
+}
+#endif
+
+/* The Controllers page's rows, as there are on the device */
+enum { CT_PAIR, CT_PAIRED, CT_MULTI, CT_SETUP, CT_TEST, CT_BACK };
+static int ct_rows[6], ct_n = 0;
+static void ct_text(int i, char *name, char *value, uint16_t *col) {
+    (void)col;
+    static const char *const N[6] = { "Pair a Bluetooth pad", "Paired Bluetooth pads", "Two-pad BT devices",
+                                      "Set up a pad's buttons", "Controller test", "Back" };
+    strcpy(name, N[ct_rows[i]]);
+    /* (a BT device with two pads - the Duo XL: both as BT pad 1 and 2, or its first only) */
+    if (ct_rows[i] == CT_MULTI) strcpy(value, a8_settings_bt_multi() ? "Both pads" : "First only");
+}
+
+void a8_settings_controllers_screen(void) {
+    ct_n = 0;
+#ifdef A8_BLE
+    ct_rows[ct_n++] = CT_PAIR;
+    ct_rows[ct_n++] = CT_PAIRED;
+    ct_rows[ct_n++] = CT_MULTI;
+#endif
+#ifdef A8_USBMAP
+    ct_rows[ct_n++] = CT_SETUP;
+#endif
+    ct_rows[ct_n++] = CT_TEST;
+    ct_rows[ct_n++] = CT_BACK;
+    int sel = 0;
+    for (;;) {
+        sel = list_page("CONTROLLERS", ct_n, sel, ct_text, "Who plays which player:",
+                        "Settings > Player gamepad assignment.");
+        if (sel < 0 || ct_rows[sel] == CT_BACK) return;
+        switch (ct_rows[sel]) {
+#ifdef A8_BLE
+        case CT_PAIR:   a8_ble_pair_screen(); break;
+        case CT_PAIRED: a8_ble_screen(); break;
+        case CT_MULTI:  a8_settings_set_bt_multi(!a8_settings_bt_multi()); break;
+#endif
+#ifdef A8_USBMAP
+        case CT_SETUP: {
+            int p = 0;
+            for (;;) {
+                p = list_page("SET UP A PAD'S BUTTONS", pads_n() + 1, p, pads_text,
+                              "Its buttons by where they sit: FIRE, Green, Yellow,",
+                              "Blue, shoulders, SELECT, START, HOME, what steers.");
+                if (p < 0 || p == pads_n()) break;
+                a8_usbmap_screen_pad(p);      /* (none if it isn't connected) */
+            }
+            break;
+        }
+#endif
+        case CT_TEST:   a8_ctltest_screen(); break;
+        default: break;
+        }
+    }
 }

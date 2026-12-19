@@ -77,7 +77,9 @@ static uint32_t usb_parse_pad(const uint8_t *r, uint16_t len) {
  * Generic Desktop Joystick (0x04) or GamePad (0x05) application collection
  * - a mouse's X / Y and buttons (0e8f:3013's second interface has a mouse
  * and a keyboard collection) are not a pad. */
-static void hid_parse_layout(const uint8_t *d, uint16_t len, PadLayout &L) {
+/* (skip: a report ID not taken - a device with two pads' reports, its
+ * second pad: the first's ID skipped, 2026-12-19; -1 none) */
+static void hid_parse_layout(const uint8_t *d, uint16_t len, PadLayout &L, int skip = -1) {
     L = PadLayout();
     for (uint16_t &b : L.btn_bit) b = 0xFFFF;
     uint16_t page = 0, usages[16], umin = 0, umax = 0;
@@ -138,7 +140,7 @@ static void hid_parse_layout(const uint8_t *d, uint16_t len, PadLayout &L) {
                 for (uint16_t f = 0; f < rcount; f++) {
                     const uint16_t bit = offs[o].bits;
                     offs[o].bits += rsize;
-                    if (!data_var || !pad_depth || (chosen >= 0 && chosen != rid)) continue;
+                    if (!data_var || !pad_depth || (chosen >= 0 && chosen != rid) || rid == skip) continue;
                     uint16_t usage = urange ? (uint16_t)(umin + f)
                                    : nus ? usages[f < nus ? f : nus - 1] : 0;
                     if (urange && usage > umax) continue;
@@ -514,15 +516,23 @@ extern "C" uint32_t usb_pads_events(void) { return usb_events; }
  * reports (report ID first, as USB). Parsed here as a USB pad's, the same
  * accessors (n = 2, 3). Call from the same core as the rest. */
 extern "C" bool usb_pads_ext_mount(int n, uint16_t vid, uint16_t pid, const uint8_t *desc, uint16_t len) {
+    return usb_pads_ext_mount_skip(n, vid, pid, desc, len, -1);
+}
+
+/* (skip_id: as usb_pads_ext_mount, but the pad in the map whose report ID
+ * isn't skip_id - a device with two pads: its second one; false if it has
+ * no other) */
+extern "C" bool usb_pads_ext_mount_skip(int n, uint16_t vid, uint16_t pid, const uint8_t *desc, uint16_t len,
+                                        int skip_id) {
     if (n < USB_PADS_USB || n >= USB_PADS_MAX) return false;
-    UsbPad &p = usb_pads[n];
-    p = UsbPad();
     PadLayout lay{};
-    if (desc && len) hid_parse_layout(desc, len, lay);
-    if (!(lay.x.size || lay.hat.size)) {
-        Serial.printf("[usb] pad %d %04x:%04x: not a pad (no X axis or hat)%c", n + 1, vid, pid, 10);
+    if (desc && len) hid_parse_layout(desc, len, lay, skip_id);
+    if (!(lay.x.size || lay.hat.size) || (skip_id >= 0 && !lay.id)) {
+        if (skip_id < 0) Serial.printf("[usb] pad %d %04x:%04x: not a pad (no X axis or hat)%c", n + 1, vid, pid, 10);
         return false;
     }
+    UsbPad &p = usb_pads[n];
+    p = UsbPad();
     p.vid = vid;
     p.pid = pid;
     p.addr = 0xFF;                                       /* (no USB device: TinyUSB's are 1..) */
@@ -536,6 +546,10 @@ extern "C" bool usb_pads_ext_mount(int n, uint16_t vid, uint16_t pid, const uint
     p.on = true;
     usb_events++;
     return true;
+}
+
+extern "C" int usb_pads_ext_report_id(int n) {
+    return n >= USB_PADS_USB && n < USB_PADS_MAX && usb_pads[n].on ? usb_pads[n].lay.id : -1;
 }
 
 extern "C" void usb_pads_ext_report(int n, const uint8_t *r, uint16_t len) {

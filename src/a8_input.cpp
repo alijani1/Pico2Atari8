@@ -574,9 +574,17 @@ static uint32_t usb_buttons(void) {
                       usb_pads_keyboard() ? "connected" : "none", 10);
     }
     /* (a pad of its own player: its HOME still MENU) */
-    const uint32_t own = (usb_in_game && usb1_apart ? padb(0) : 0) | padb_others();
+    /* (and its START + SELECT together, as the pad that is the unit's - held
+     * a second, as MENU: leaves the game (a8_input_frame). Each pad's own:
+     * one's START and another's SELECT is two players' keys, 2026-12-19) */
+    uint32_t own = 0;
+    for (int n = usb_in_game && usb1_apart ? 0 : 1; n < USB_PADS_MAX; n++) {
+        const uint32_t b = padb(n);
+        own |= b & A8U_MENU;
+        if ((b & A8U_START) && (b & A8U_SELECT)) own |= A8U_MENU;
+    }
     return (usb_in_game && usb1_apart ? 0 : padb(0)) | (usb_in_game ? 0 : usbmap_stick_dirs(0)) |
-           usb_kbd_buttons() | (own & A8U_MENU);
+           usb_kbd_buttons() | own;
 }
 
 /* ---- a pad's analog stick in a game, by the range it reports ---------------
@@ -1221,8 +1229,11 @@ bool a8_input_frame(void) {
             else if (a == A8_ACT_OPTION) in.option = 1;
             else if (a < 0x40 && in.key < 0) in.key = a;          /* an AKEY_* key */
         }
-        if (p2 & A8U_START) { if (is5200) in.key = AKEY_5200_START; else in.start = 1; }
-        if (p2 & A8U_SELECT) { if (is5200) in.key = AKEY_5200_PAUSE; else in.select = 1; }
+        /* (both together: MENU, held a second leaves the game - usb_buttons;
+         * not the Atari's START and SELECT meanwhile) */
+        const bool combo2 = (p2 & A8U_START) && (p2 & A8U_SELECT);
+        if ((p2 & A8U_START) && !combo2) { if (is5200) in.key = AKEY_5200_START; else in.start = 1; }
+        if ((p2 & A8U_SELECT) && !combo2) { if (is5200) in.key = AKEY_5200_PAUSE; else in.select = 1; }
     }
     /* a USB keyboard's key (not while the on-screen one is open); F5: the
      * Atari's RESET, once a press */

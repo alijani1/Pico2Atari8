@@ -17,5 +17,9 @@
 
 #ifdef A8_BLE
 /* Settings > Players > Bluetooth pads. */
+/* (Settings > Controllers > Paired Bluetooth pads, 2026-12-19: the paired
+ * ones, forget; Pair a Bluetooth pad: the pairing scan, then the buttons'
+ * set-up if the pad has no profile) */
 void a8_ble_screen(void);
+void a8_ble_pair_screen(void);
 #endif

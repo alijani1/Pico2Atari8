@@ -26,6 +26,9 @@ static const char *const USBMAP_DKEY[4] = { "up", "down", "left", "right" };
 static const uint32_t USBMAP_DBIT[4] = { A8U_UP, A8U_DOWN, A8U_LEFT, A8U_RIGHT };
 struct UsbProfile {
     uint16_t vid, pid;
+    bool bt;                               /* a BT pad's ("bt:" in the file): its own, not the USB one's -
+                                            * a pad's buttons can come numbered otherwise over BLE (the
+                                            * Duo XL as a BT pad: a USB profile's HOME on its fire, 2026-12-19) */
     int8_t num[UF_COUNT];                  /* HID button 0..15 (1..16 in the file), -1: none */
     uint8_t dirs;                          /* UD_* */
     int8_t dnum[4];                        /* UD_BUTTONS: up, down, left, right's buttons */
@@ -34,16 +37,18 @@ static const int USBMAP_MAX = 16;
 static UsbProfile usbmap[USBMAP_MAX];
 static int usbmap_n = 0;
 
-static int usbmap_find(uint16_t vid, uint16_t pid) {
+/* pads 2, 3 (USB_PADS_USB on): the BT pads (A8_BLE) */
+static bool usbmap_pad_bt(int pad) { return pad >= USB_PADS_USB; }
+static int usbmap_find(uint16_t vid, uint16_t pid, bool bt) {
     for (int i = 0; i < usbmap_n; i++)
-        if (usbmap[i].vid == vid && usbmap[i].pid == pid) return i;
+        if (usbmap[i].vid == vid && usbmap[i].pid == pid && usbmap[i].bt == bt) return i;
     return -1;
 }
 static const UsbProfile *usbmap_of(int pad) {
     if (!usbmap_n || !usb_pads_connected(pad)) return nullptr;
     uint16_t vid, pid;
     usb_pads_ids(pad, &vid, &pid);
-    const int i = usbmap_find(vid, pid);
+    const int i = usbmap_find(vid, pid, usbmap_pad_bt(pad));
     return i < 0 ? nullptr : &usbmap[i];
 }
 
@@ -100,6 +105,7 @@ static int usbmap_key_num(const char *line, const char *k) {
 
 /* "1c59:0026 fire=1 green=2 ... dirs=dpad" a line a pad (dirs=buttons:
  * up= down= left= right= too) */
+/* ("bt:2e8a:1100 ..." a BT pad's) */
 void a8_usbmap_load(void) {
     char *buf = (char *)malloc(2048);
     if (!buf) return;
@@ -111,10 +117,12 @@ void a8_usbmap_load(void) {
         char *next = strchr(line, '\n');
         if (next) *next++ = 0;
         unsigned v, p;
-        if (sscanf(line, "%x:%x", &v, &p) == 2) {
+        const bool bt = !strncmp(line, "bt:", 3);
+        if (sscanf(line + (bt ? 3 : 0), "%x:%x", &v, &p) == 2) {
             UsbProfile &u = usbmap[usbmap_n];
             u.vid = (uint16_t)v;
             u.pid = (uint16_t)p;
+            u.bt = bt;
             for (int f = 0; f < UF_COUNT; f++) u.num[f] = (int8_t)usbmap_key_num(line, USBMAP_KEY[f]);
             u.dirs = UD_DEFAULT;
             const char *d = strstr(line, " dirs=");
@@ -146,7 +154,7 @@ static bool usbmap_save(void) {
     int len = 0;
     for (int i = 0; i < usbmap_n && len < 1800; i++) {
         const UsbProfile &u = usbmap[i];
-        len += snprintf(buf + len, 2048 - len, "%04x:%04x", u.vid, u.pid);
+        len += snprintf(buf + len, 2048 - len, "%s%04x:%04x", u.bt ? "bt:" : "", u.vid, u.pid);
         for (int f = 0; f < UF_COUNT; f++) len += snprintf(buf + len, 2048 - len, " %s=%d", USBMAP_KEY[f], u.num[f] + 1);
         len += snprintf(buf + len, 2048 - len, " dirs=%s", USBMAP_DIRS[u.dirs < UD_MODES ? u.dirs : 0]);
         if (u.dirs == UD_BUTTONS)
@@ -298,11 +306,17 @@ static uint32_t usbmap_axdirs(int pad, int a) {
     return (x < -500 ? A8U_LEFT : 0) | (x > 500 ? A8U_RIGHT : 0) | (y < -500 ? A8U_UP : 0) | (y > 500 ? A8U_DOWN : 0);
 }
 
-void a8_usbmap_screen(void) {
-    usbmap_frame(-1, 0, 0);
-    usbmap_prompt("Press any button on the USB pad to set up.");
+void a8_usbmap_screen(void) { a8_usbmap_screen_pad(-1); }
+
+/* (pad: the one to set up - Settings > Controllers' list; -1: the first
+ * pressed) */
+void a8_usbmap_screen_pad(int pad) {
+    if (pad >= 0 && !usb_pads_connected(pad)) return;
+    if (pad < 0) {
+        usbmap_frame(-1, 0, 0);
+        usbmap_prompt("Press any button on the USB pad to set up.");
+    }
     for (uint32_t t0 = millis(); usbmap_unit() && millis() - t0 < 1000; ) delay(10);
-    int pad = -1;
     while (pad < 0) {
         a8_input_menu();
         if (usbmap_unit() & A8M_BACK) { while (usbmap_unit()) delay(10); return; }
@@ -315,11 +329,12 @@ void a8_usbmap_screen(void) {
 
     /* its profile so far (to change a row of it), else none set */
     UsbProfile u;
-    const int had = usbmap_find(vid, pid);
+    const int had = usbmap_find(vid, pid, usbmap_pad_bt(pad));
     if (had >= 0) u = usbmap[had];
     else {
         u.vid = vid;
         u.pid = pid;
+        u.bt = usbmap_pad_bt(pad);
         for (int f = 0; f < UF_COUNT; f++) u.num[f] = -1;
         u.dirs = UD_DEFAULT;
         for (int k = 0; k < 4; k++) u.dnum[k] = -1;
@@ -477,7 +492,7 @@ void a8_usbmap_screen(void) {
         delay(10);
     }
     if (!save) return;
-    int i = usbmap_find(vid, pid);
+    int i = usbmap_find(vid, pid, u.bt);
     if (i < 0 && usbmap_n < USBMAP_MAX) i = usbmap_n++;
     if (i < 0) i = USBMAP_MAX - 1;                       /* (full: the last one goes) */
     usbmap[i] = u;

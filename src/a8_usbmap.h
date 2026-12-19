@@ -22,6 +22,9 @@
 void a8_usbmap_load(void);
 /* Settings > Players > Set up a USB pad. */
 void a8_usbmap_screen(void);
+/* the set-up for pad n (usb_pads: 0, 1 USB, 2, 3 BT) - none if it isn't
+ * connected; -1: the one a button is pressed on */
+void a8_usbmap_screen_pad(int pad);
 #else
 static inline void a8_usbmap_load(void) {}
 #endif
