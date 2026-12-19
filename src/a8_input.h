@@ -55,13 +55,16 @@ void    a8_input_usb_flash_written(void);
 enum { A8U_UP = 1, A8U_DOWN = 2, A8U_LEFT = 4, A8U_RIGHT = 8, A8U_A = 16, A8U_B = 32, A8U_X = 64,
        A8U_Y = 128, A8U_L = 256, A8U_R = 512, A8U_SELECT = 1024, A8U_START = 2048,
        A8U_OPTION = 4096, A8U_MENU = 8192 };    /* (the last two: the keyboard's F2, F12) */
+/* (pads 0, 1 the USB ports', 2, 3 the BT pads - A8_BLE, 2026-12-19:
+ * usb_pads' USB_PADS_MAX) */
+#define A8_DIAG_PADS 4
 struct A8UsbDiag {
-    bool pad[2], keyboard;        /* player 1's, player 2's pad */
-    uint16_t vid[2], pid[2];
-    uint32_t buttons[2];          /* A8U_* (through its profile, if it has one: 2026-12-18) */
-    bool mapped[2];               /* it has a profile (Settings > Players > Set up a USB pad) */
-    uint16_t numbers[2];          /* its buttons 1-16 held (bit n - 1; read by its layout) */
-    uint8_t raw[2][16], raw_len[2];   /* their last reports */
+    bool pad[A8_DIAG_PADS], keyboard;   /* player 1's, player 2's pad */
+    uint16_t vid[A8_DIAG_PADS], pid[A8_DIAG_PADS];
+    uint32_t buttons[A8_DIAG_PADS];     /* A8U_* (through its profile, if it has one: 2026-12-18) */
+    bool mapped[A8_DIAG_PADS];          /* it has a profile (Settings > Players > Set up a USB pad) */
+    uint16_t numbers[A8_DIAG_PADS];     /* its buttons 1-16 held (bit n - 1; read by its layout) */
+    uint8_t raw[A8_DIAG_PADS][16], raw_len[A8_DIAG_PADS];   /* their last reports */
     uint8_t kbd[8];               /* the keyboard's last report */
     int key;                      /* the Atari key it types now, or -1 */
 };

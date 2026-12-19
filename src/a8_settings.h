@@ -91,7 +91,8 @@ void a8_settings_set_game_fav(bool on);
  * a game's Game Settings > Players may change it: Swap 1-2, or the USB
  * pads as players 3 and 4 (the 400/800 and the 5200 have four ports; the
  * XL / XE and the 2600 two - a player past them does nothing). */
-enum { A8_SRC_PORT1, A8_SRC_PORT2, A8_SRC_BUILTIN, A8_SRC_USB1, A8_SRC_USB2, A8_SRCS };
+/* (BT1 / BT2: the Bluetooth pads - a8_ble.h, the Duo XL's A8_BLE; 2026-12-19) */
+enum { A8_SRC_PORT1, A8_SRC_PORT2, A8_SRC_BUILTIN, A8_SRC_USB1, A8_SRC_USB2, A8_SRC_BT1, A8_SRC_BT2, A8_SRCS };
 enum { A8_PLAYERS_DEFAULT, A8_PLAYERS_SWAP, A8_PLAYERS_USB34, A8_PLAYER_PRESETS };
 int  a8_settings_player(int src);                 /* the map for every game */
 int  a8_settings_player_default(int src);         /* ... as it comes */

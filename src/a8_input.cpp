@@ -399,6 +399,20 @@ static void serial_poll(void) {
 #define A8_USBMAP_PROFILES 1
 #include "a8_usbmap_impl.h"
 static uint32_t padb(int n) { return usbmap_apply(n, usb_pads_buttons(n)); }
+/* the pads past USB pad 1 - USB pad 2 and (A8_BLE) the BT pads, usb_pads 2,
+ * 3 - together, where any of them does (the menus, HOME) */
+static uint32_t padb_others(void) {
+    uint32_t b = 0;
+    for (int n = 1; n < USB_PADS_MAX; n++) b |= padb(n);
+    return b;
+}
+#ifdef A8_BLE
+/* BLE pads through the Duo XL's ESP32-C3 (a8_ble.h, 2026-12-19): they come
+ * in as usb_pads 2, 3 (BT pad 1, 2) - read as USB pads everywhere below */
+#include "a8_ble.h"
+#define A8_BLE_LINK 1
+#include "a8_ble_impl.h"
+#endif
 static bool    usb_in_game = false;                      /* a8_input_frame: yes, a8_input_menu: no */
 /* Players (2026-12-18): USB pad 1 another player than the Joy-Con's - its
  * own (as pad 2), not through the unit's buttons and D-pad (low, five_way)
@@ -429,7 +443,12 @@ static void usb_start(void) {
 void a8_input_usb_flash_written(void) { usb_pads_power_cycle(); }
 
 /* Core 0: the host stack's task, from the input polling. */
-void a8_input_usb_task(void) { usb_pads_task(); }
+void a8_input_usb_task(void) {
+    usb_pads_task();
+#ifdef A8_BLE
+    ble_poll();                              /* (the BT pads: usb_pads 2, 3) */
+#endif
+}
 
 /* Keyboard: HID usage -> the Atari key, unshifted / with Shift (US layout;
  * -1: none). */
@@ -555,7 +574,7 @@ static uint32_t usb_buttons(void) {
                       usb_pads_keyboard() ? "connected" : "none", 10);
     }
     /* (a pad of its own player: its HOME still MENU) */
-    const uint32_t own = (usb_in_game && usb1_apart ? padb(0) : 0) | padb(1);
+    const uint32_t own = (usb_in_game && usb1_apart ? padb(0) : 0) | padb_others();
     return (usb_in_game && usb1_apart ? 0 : padb(0)) | (usb_in_game ? 0 : usbmap_stick_dirs(0)) |
            usb_kbd_buttons() | (own & A8U_MENU);
 }
@@ -648,7 +667,7 @@ static bool usb_down(int p) {
 }
 
 void a8_input_usb_diag(A8UsbDiag *d) {
-    for (int n = 0; n < 2; n++) {
+    for (int n = 0; n < USB_PADS_MAX; n++) {   /* (2, 3: the BT pads) */
         d->pad[n] = usb_pads_connected(n);
         usb_pads_ids(n, &d->vid[n], &d->pid[n]);
         /* (as games see it: through its profile, its steering stick) */
@@ -929,13 +948,14 @@ bool a8_input_frame(void) {
     const int pb = a8_settings_player_of(A8_SRC_BUILTIN);
     int pport[NUM_PORTS];
     for (int n = 0; n < NUM_PORTS; n++) pport[n] = a8_settings_player_of(A8_SRC_PORT1 + n);
-    const int pu[2] = { a8_settings_player_of(A8_SRC_USB1), a8_settings_player_of(A8_SRC_USB2) };
+    const int pu[USB_PADS_MAX] = { a8_settings_player_of(A8_SRC_USB1), a8_settings_player_of(A8_SRC_USB2),
+                                   a8_settings_player_of(A8_SRC_BT1), a8_settings_player_of(A8_SRC_BT2) };   /* (BT: A8_BLE) */
 #else
     const int pb = 0;
     int pport[NUM_PORTS];
     for (int n = 0; n < NUM_PORTS; n++) pport[n] = n;
 #ifdef A8_USB_HOST
-    const int pu[2] = { 0, 1 };
+    const int pu[USB_PADS_MAX] = { 0, 1, 0, 1 };
 #endif
 #endif
     const int pj2 = (pb + 1) & 3;          /* joystick 2 of a twin-stick game: the next player */
@@ -1159,7 +1179,8 @@ bool a8_input_frame(void) {
      * joystick 2's directions. */
     /* (and pad 1, as player pu[0], when that isn't the Joy-Con's: Players,
      * 2026-12-18 - its D-pad, stick and buttons its own, as pad 2's) */
-    for (int pad = 0; pad < 2; pad++) {
+    /* (the BT pads, usb_pads 2, 3 - A8_BLE: their own players, as pad 2) */
+    for (int pad = 0; pad < USB_PADS_MAX; pad++) {
         const int pp = pu[pad];
         if ((pad == 0 && !usb1_apart) || pp < 0 || !usb_pads_connected(pad)) continue;
         const uint32_t p2 = padb(pad);
@@ -1417,7 +1438,8 @@ static uint8_t menu_usb(uint8_t b) {
         if (v & A8U_A) o |= A8U_B;                       /* Green: back */
         return o;                                        /* (Yellow: X's, Game Settings) */
     };
-    const uint32_t u2 = menu_bits(1, padb(1)) | usbmap_stick_dirs(1);
+    uint32_t u2 = 0;                                     /* (and the BT pads: A8_BLE) */
+    for (int n = 1; n < USB_PADS_MAX; n++) u2 |= menu_bits(n, padb(n)) | usbmap_stick_dirs(n);
     /* (the pads' own buttons: the keyboard's fire keys share B's slot, and
      * Alt shouldn't be "back" here - the keyboard has Enter and Esc) */
     const uint32_t u = menu_bits(0, padb(0)) | (u2 & ~(A8U_START | A8U_SELECT));
@@ -1514,7 +1536,7 @@ uint8_t a8_input_menu(void) {
     if (port_fire(1)) b |= A8M_OK;           /* (a joystick on port 2 too) */
     {   /* the pads' Start + Select / the keyboard's F12: back, as in a game */
         const uint32_t u = padb(0);
-        if (((u & A8U_START) && (u & A8U_SELECT)) || ((usb_kbd_buttons() | u | padb(1)) & A8U_MENU)) b |= A8M_BACK;
+        if (((u & A8U_START) && (u & A8U_SELECT)) || ((usb_kbd_buttons() | u | padb_others()) & A8U_MENU)) b |= A8M_BACK;
         else if (u & A8U_START) b |= A8M_OK;
         else if (u & A8U_SELECT) b |= A8M_ALT;
     }
@@ -1532,7 +1554,7 @@ uint8_t a8_input_menu_page(void) {
     if (hw_low(PIN_SIDE_UP))   b |= A8M_LEFT;
     if (hw_low(PIN_SIDE_DOWN)) b |= A8M_RIGHT;
 #ifdef A8_USB_HOST
-    const uint32_t u = padb(0) | padb(1);   /* a pad's L / R */
+    const uint32_t u = padb(0) | padb_others();   /* a pad's L / R */
     if (u & A8U_L) b |= A8M_LEFT;
     if (u & A8U_R) b |= A8M_RIGHT;
 #endif
@@ -1546,7 +1568,7 @@ bool a8_input_menu_blue(void) { return hw_low(PIN_BLUE); }
 bool a8_input_menu_yellow(void) {
     bool y = hw_low(PIN_YELLOW);
 #ifdef A8_USB_HOST
-    if ((padb(0) | padb(1)) & A8U_Y) y = true;
+    if ((padb(0) | padb_others()) & A8U_Y) y = true;
 #endif
     return y;
 }
@@ -1629,4 +1651,10 @@ bool a8_input_next_game(void) {
 /* Settings > Players > Set up a USB pad (a8_usbmap.h) */
 #define A8_USBMAP_SCREEN 1
 #include "a8_usbmap_impl.h"
+#endif
+
+#ifdef A8_BLE
+/* Settings > Players > Bluetooth pads (a8_ble.h) */
+#define A8_BLE_SCREEN 1
+#include "a8_ble_impl.h"
 #endif

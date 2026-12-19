@@ -46,6 +46,10 @@ typedef struct {
 /* The Fruit Jam: D+ GPIO 1, 5 V on GPIO 11 (high), PIO 2, DMA channel 11. */
 #define USB_PADS_FRUITJAM { 1, 11, 1, 2, 11 }
 
+/* Pads: 0, 1 the USB ports' (as they connect); 2, 3 pads from elsewhere
+ * (usb_pads_ext_*: a BLE bridge's - 2026-12-19). n below: 0 .. USB_PADS_MAX - 1. */
+#define USB_PADS_USB 2
+#define USB_PADS_MAX 4
 /* Start the host (once; on the core that will call everything else). */
 void usb_pads_begin(const usb_pads_config_t *cfg);
 /* The host stack's task: call often (every input poll - every frame and
@@ -79,6 +83,12 @@ bool           usb_pads_keyboard(void);
 const uint8_t *usb_pads_kbd_report(void);   /* 8 bytes: modifiers, 0, 6 key usages */
 bool           usb_pads_kbd_has(uint8_t usage);   /* that key held */
 
+/* A pad from another link (n = 2, 3): its HID report descriptor (false:
+ * not a pad), then its reports as a USB pad's (report ID first if it has
+ * IDs), and its leaving. */
+bool     usb_pads_ext_mount(int n, uint16_t vid, uint16_t pid, const uint8_t *desc, uint16_t len);
+void     usb_pads_ext_report(int n, const uint8_t *r, uint16_t len);
+void     usb_pads_ext_umount(int n);
 /* Counts mounts / unmounts: changed = something connected or left. */
 uint32_t usb_pads_events(void);
 

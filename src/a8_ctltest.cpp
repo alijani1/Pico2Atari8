@@ -168,13 +168,18 @@ static void draw_usb(int y) {
     A8UsbDiag d;
     a8_input_usb_diag(&d);
     static const char *const N[12] = { "U", "D", "L", "R", "A", "B", "X", "Y", "L1", "R1", "SEL", "START" };
-    for (int n = 0; n < 2; n++, y += 26) {
+    /* (two rows: USB pad 1 / 2 - or, while that one isn't plugged, BT pad
+     * 1 / 2: usb_pads 2, 3, A8_BLE, 2026-12-19) */
+    for (int row = 0; row < 2; row++, y += 26) {
+        const bool bt = !d.pad[row] && A8_DIAG_PADS > 2 + row && d.pad[2 + row];
+        const int n = bt ? 2 + row : row;
         char hex[28] = "", num[20] = "";
         for (int i = 0; i < d.raw_len[n] && i < 8; i++) snprintf(hex + i * 3, 4, "%02x ", d.raw[n][i]);
         for (int i = 0; i < 16; i++)                     /* the buttons held, by number */
             if (d.numbers[n] & (1u << i)) snprintf(num + strlen(num), sizeof(num) - strlen(num), "%d ", i + 1);
-        if (d.pad[n]) text_at(4, y, COL_ON, "PAD %d %04x:%04x %-24s#%-12s", n + 1, d.vid[n], d.pid[n], hex, num);
-        else          text_at(4, y, COL_HINT, "PAD %d not plugged %-34s", n + 1, "");
+        if (bt)            text_at(4, y, COL_ON, "BT  %d %04x:%04x %-24s#%-12s", row + 1, d.vid[n], d.pid[n], hex, num);
+        else if (d.pad[n]) text_at(4, y, COL_ON, "PAD %d %04x:%04x %-24s#%-12s", n + 1, d.vid[n], d.pid[n], hex, num);
+        else               text_at(4, y, COL_HINT, "PAD %d not plugged %-34s", n + 1, "");
         int x = 4;
         if (d.mapped[n]) {                               /* its profile: the unit's names */
             static const char *const M[13] = { "U", "D", "L", "R", "FIRE", "GRN", "YEL", "BLU", "L1", "R1",

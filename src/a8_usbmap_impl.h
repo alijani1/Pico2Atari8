@@ -270,7 +270,8 @@ static void usbmap_frame(int pad, uint16_t vid, uint16_t pid) {
     tft.print("USB PAD BUTTONS");
     if (pad >= 0) {
         char t[32];
-        snprintf(t, sizeof(t), "pad %d  %04x:%04x", pad + 1, vid, pid);
+        if (pad >= USB_PADS_USB) snprintf(t, sizeof(t), "BT pad %d  %04x:%04x", pad - USB_PADS_USB + 1, vid, pid);
+        else snprintf(t, sizeof(t), "pad %d  %04x:%04x", pad + 1, vid, pid);
         tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
         tft.setCursor(312 - tft.textWidth(t), 6);
         tft.print(t);
@@ -296,7 +297,7 @@ void a8_usbmap_screen(void) {
     while (pad < 0) {
         a8_input_menu();
         if (usbmap_unit() & A8M_BACK) { while (usbmap_unit()) delay(10); return; }
-        for (int n = 0; n < 2 && pad < 0; n++)
+        for (int n = 0; n < USB_PADS_MAX && pad < 0; n++)   /* (2, 3: the BT pads, A8_BLE) */
             if (usb_pads_connected(n) && !usbmap_pad_idle(usbmap_pad_now(n))) pad = n;
         delay(10);
     }

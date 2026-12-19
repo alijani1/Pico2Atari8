@@ -38,7 +38,8 @@ struct UsbPad {
     bool fixed;                                          /* the SNES-style pad's known report */
     PadLayout lay;
 };
-static UsbPad usb_pads[2];                               /* player 1, player 2 (as they connect) */
+static UsbPad usb_pads[USB_PADS_MAX];                    /* player 1, player 2 (as they connect) */
+/* (2026-12-19: and 2, 3 - pads from elsewhere, a BLE bridge's: usb_pads_ext_*) */
 static uint8_t usb_kbd[8];                               /* the last keyboard report */
 static bool    usb_kbd_on = false;
 static uint8_t usb_kbd_addr = 0;
@@ -237,6 +238,35 @@ extern "C" void tuh_mount_cb(uint8_t dev) {
 }
 extern "C" void tuh_umount_cb(uint8_t dev) { Serial.printf("[usb] device %u disconnected%c", dev, 10); }
 
+/* A pad's report, as it came (USB or usb_pads_ext_report): its state. */
+static void usb_pad_report(UsbPad &p, uint8_t const *r, uint16_t len) {
+    uint16_t n = len < sizeof(p.raw) ? len : sizeof(p.raw);
+    for (uint16_t i = 0; i < n; i++) p.raw[i] = r[i];
+    p.raw_len = (uint8_t)n;
+    if (p.fixed) {
+        p.buttons = usb_parse_pad(r, len);
+        /* (its buttons numbered too, for a button profile - 2026-12-18:
+         * X 1, A 2, B 3, Y 4, L 5, R 6, Select 7, Start 8) */
+        uint16_t num = 0;
+        if (len >= 6) num |= (uint16_t)((r[5] >> 4) & 0x0F);
+        if (len >= 7) num |= (uint16_t)((r[6] & 0x03) << 4) | (uint16_t)(((r[6] >> 4) & 0x03) << 6);
+        p.numbers = num;
+    } else {
+        uint32_t b, ad;
+        uint16_t num;
+        int32_t x = p.ax, y = p.ay, rx = p.arx, ry = p.ary;
+        if (usb_parse_layout(p.lay, r, len, &b, &num, &ad, &x, &y, &rx, &ry)) {
+            p.buttons = b;
+            p.numbers = num;
+            p.adirs = ad;
+            p.ax = x;
+            p.ay = y;
+            p.arx = rx;
+            p.ary = ry;
+        }
+    }
+}
+
 /* (TinyUSB's header declares the HID mount / unmount callbacks weak, which
  * made these definitions weak too - and the linker took Adafruit's empty
  * ones: the pad was set up but never asked for a report. usb_pads_glue.c,
@@ -310,31 +340,7 @@ extern "C" void tuh_hid_report_received_cb(uint8_t dev, uint8_t idx, uint8_t con
                 continue;
             }
             p.failing_since = 0;
-            uint16_t n = len < sizeof(p.raw) ? len : sizeof(p.raw);
-            for (uint16_t i = 0; i < n; i++) p.raw[i] = r[i];
-            p.raw_len = (uint8_t)n;
-            if (p.fixed) {
-                p.buttons = usb_parse_pad(r, len);
-                /* (its buttons numbered too, for a button profile - 2026-12-18:
-                 * X 1, A 2, B 3, Y 4, L 5, R 6, Select 7, Start 8) */
-                uint16_t num = 0;
-                if (len >= 6) num |= (uint16_t)((r[5] >> 4) & 0x0F);
-                if (len >= 7) num |= (uint16_t)((r[6] & 0x03) << 4) | (uint16_t)(((r[6] >> 4) & 0x03) << 6);
-                p.numbers = num;
-            } else {
-                uint32_t b, ad;
-                uint16_t num;
-                int32_t x = p.ax, y = p.ay, rx = p.arx, ry = p.ary;
-                if (usb_parse_layout(p.lay, r, len, &b, &num, &ad, &x, &y, &rx, &ry)) {
-                    p.buttons = b;
-                    p.numbers = num;
-                    p.adirs = ad;
-                    p.ax = x;
-                    p.ay = y;
-                    p.arx = rx;
-                    p.ary = ry;
-                }
-            }
+            usb_pad_report(p, r, len);
         }
     }
     tuh_hid_receive_report(dev, idx);
@@ -435,7 +441,7 @@ extern "C" void usb_pads_task(void) {
 }
 
 /* ---- the API (usb_pads.h) ------------------------------------------------ */
-extern "C" bool usb_pads_connected(int n) { return n >= 0 && n < 2 && usb_pads[n].on; }
+extern "C" bool usb_pads_connected(int n) { return n >= 0 && n < USB_PADS_MAX && usb_pads[n].on; }
 extern "C" uint32_t usb_pads_buttons(int n) { return usb_pads_connected(n) ? usb_pads[n].buttons : 0; }
 extern "C" uint32_t usb_pads_stick_dirs(int n) { return usb_pads_connected(n) ? usb_pads[n].adirs : 0; }
 extern "C" uint16_t usb_pads_numbers(int n) { return usb_pads_connected(n) ? usb_pads[n].numbers : 0; }
@@ -455,7 +461,7 @@ static int usb_axis_norm(const HidField &f, int32_t v) {
 }
 
 extern "C" int usb_pads_axis(int n, int axis) {
-    if (n < 0 || n >= 2) return 0;
+    if (n < 0 || n >= USB_PADS_MAX) return 0;
     const UsbPad &p = usb_pads[n];
     switch (axis) {
     case 0:  return usb_axis_norm(p.lay.x, p.ax);
@@ -474,7 +480,7 @@ extern "C" bool usb_pads_analog2(int n) {
 
 extern "C" void usb_pads_axis_raw(int n, int axis, int32_t *value, int32_t *lmin, int32_t *lmax) {
     *value = *lmin = *lmax = 0;
-    if (n < 0 || n >= 2) return;
+    if (n < 0 || n >= USB_PADS_MAX) return;
     const UsbPad &p = usb_pads[n];
     const HidField &f = axis ? p.lay.y : p.lay.x;
     *value = axis ? p.ay : p.ax;
@@ -483,13 +489,13 @@ extern "C" void usb_pads_axis_raw(int n, int axis, int32_t *value, int32_t *lmin
 }
 
 extern "C" void usb_pads_ids(int n, uint16_t *vid, uint16_t *pid) {
-    const bool ok = n >= 0 && n < 2;
+    const bool ok = n >= 0 && n < USB_PADS_MAX;
     *vid = ok ? usb_pads[n].vid : 0;
     *pid = ok ? usb_pads[n].pid : 0;
 }
 
 extern "C" int usb_pads_raw(int n, uint8_t raw[16]) {
-    if (n < 0 || n >= 2) return 0;
+    if (n < 0 || n >= USB_PADS_MAX) return 0;
     for (int i = 0; i < 16; i++) raw[i] = usb_pads[n].raw[i];
     return usb_pads[n].raw_len;
 }
@@ -501,3 +507,44 @@ extern "C" bool usb_pads_kbd_has(uint8_t usage) {
     return false;
 }
 extern "C" uint32_t usb_pads_events(void) { return usb_events; }
+
+/* ---- pads from elsewhere (2026-12-19): slots 2, 3 ------------------------
+ * A pad whose report descriptor and reports come from another link - the
+ * Duo XL's ESP32-C3 BLE bridge relays a BLE pad's HID report map and input
+ * reports (report ID first, as USB). Parsed here as a USB pad's, the same
+ * accessors (n = 2, 3). Call from the same core as the rest. */
+extern "C" bool usb_pads_ext_mount(int n, uint16_t vid, uint16_t pid, const uint8_t *desc, uint16_t len) {
+    if (n < USB_PADS_USB || n >= USB_PADS_MAX) return false;
+    UsbPad &p = usb_pads[n];
+    p = UsbPad();
+    PadLayout lay{};
+    if (desc && len) hid_parse_layout(desc, len, lay);
+    if (!(lay.x.size || lay.hat.size)) {
+        Serial.printf("[usb] pad %d %04x:%04x: not a pad (no X axis or hat)%c", n + 1, vid, pid, 10);
+        return false;
+    }
+    p.vid = vid;
+    p.pid = pid;
+    p.addr = 0xFF;                                       /* (no USB device: TinyUSB's are 1..) */
+    p.idx = (uint8_t)n;
+    p.lay = lay;
+    int nb = 0;
+    for (uint16_t bit : p.lay.btn_bit) nb += bit != 0xFFFF;
+    Serial.printf("[usb] pad %d: %04x:%04x, report %u, X %s, Y %s, hat %s, %d buttons%c", n + 1, vid, pid,
+                  p.lay.id, p.lay.x.size ? "yes" : "no", p.lay.y.size ? "yes" : "no",
+                  p.lay.hat.size ? "yes" : "no", nb, 10);
+    p.on = true;
+    usb_events++;
+    return true;
+}
+
+extern "C" void usb_pads_ext_report(int n, const uint8_t *r, uint16_t len) {
+    if (n < USB_PADS_USB || n >= USB_PADS_MAX || !usb_pads[n].on || !len) return;
+    usb_pad_report(usb_pads[n], r, len);
+}
+
+extern "C" void usb_pads_ext_umount(int n) {
+    if (n < USB_PADS_USB || n >= USB_PADS_MAX || !usb_pads[n].on) return;
+    usb_pads[n] = UsbPad();
+    usb_events++;
+}
