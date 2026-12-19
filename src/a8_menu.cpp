@@ -19,6 +19,7 @@
 #include "a8_input.h"
 #include "pico_romfs.h"
 #include "pico_handoff.h"
+#include <hardware/structs/watchdog.h>       /* standalone or chain-booted (Update firmware) */
 #include "pico_drive.h"
 #include "a8_settings.h"
 #include "a8_gamecfg.h"
@@ -374,6 +375,13 @@ enum { TAB_ALL, TAB_800, TAB_5200, TAB_2600, TAB_FAV, TAB_SYS, TABS };
 static const char *const TAB_NAMES[TABS] = { "ALL", "800", "5200", "2600", "FAV", "" };
 static const int TAB_ORDER[TABS] = { TAB_ALL, TAB_FAV, TAB_800, TAB_5200, TAB_2600, TAB_SYS };   /* as shown */
 static const int SYS_ROWS = 2;                 /* Settings, ROM Drive (USB) */
+/* (+ Update firmware, 2026-12-18: standalone only - not when the adapter
+ * chain-booted us, its tag in scratch[0]; the boot ROM's BOOTSEL drive for
+ * a new image, as MENU held at power-on does. Not in games[]: its row is
+ * found + 2, its name row_name's.) */
+static bool menu_standalone = false;           /* (a8_menu_pick: at its start) */
+static int sys_rows(void) { return menu_standalone ? SYS_ROWS + 1 : SYS_ROWS; }
+static const char *const UPDATE_NAME = "Update firmware";
 #ifdef PICO_TINY_SCREEN
 static const char *const TAB_TITLES[TABS] = { "ALL GAMES", "ATARI 800", "ATARI 5200", "ATARI 2600", "FAVORITES",
                                               "SETTINGS" };
@@ -405,7 +413,7 @@ static void count_tabs(void) {
         if (games[i].fav) tab_count[TAB_FAV]++;
     }
     tab_count[TAB_ALL] = found;
-    tab_count[TAB_SYS] = SYS_ROWS;
+    tab_count[TAB_SYS] = sys_rows();
 }
 /* A tab's chip is shown: All with games, the gear always, Favorites with
  * one, a machine's with its games when two machines or more have some
@@ -439,7 +447,7 @@ static int view_n(void) { return tab_count[tab]; }
 static int view_at(int pos) {
     if (tab == TAB_SYS) return found + pos;
     const int n = tab_count[tab];
-    if (pos >= n) return found + SYS_ROWS;     /* (not a row) */
+    if (pos >= n) return found + SYS_ROWS + 1; /* (not a row) */
     if (tab == TAB_ALL) return pos;
     for (int i = 0; i < found; i++)
         if (in_tab(i, tab) && pos-- == 0) return i;
@@ -611,11 +619,12 @@ static void draw_row(int pos, int top, bool sel) {
 #ifdef PICO_TINY_SCREEN
     /* as much of the name as fits beside the kind (6 px a character) */
     char name[32];
-    int fit = (PANEL_W - TEXT_X - (games[idx].kind[0] ? 6 * 4 + 4 : 0)) / 6;
-    snprintf(name, sizeof(name), "%.*s", fit < 31 ? fit : 31, games[idx].name);
+    const char *row_nm = idx == found + SYS_ROWS ? UPDATE_NAME : games[idx].name;
+    int fit = (PANEL_W - TEXT_X - (idx < found && games[idx].kind[0] ? 6 * 4 + 4 : 0)) / 6;
+    snprintf(name, sizeof(name), "%.*s", fit < 31 ? fit : 31, row_nm);
     tft.print(name);
 #else
-    tft.print(games[idx].name);
+    tft.print(idx == found + SYS_ROWS ? UPDATE_NAME : games[idx].name);
 #endif
     if (idx < found && games[idx].kind[0]) {
         tft.setTextColor(sel ? COL_TEXT : COL_HINT, bg);
@@ -681,6 +690,38 @@ static void draw_empty(void) {
 
 /* ROM Drive (USB): asked first - it restarts the board. FIRE: yes; MENU,
  * the stick's left: no. */
+/* Update firmware: asked first too. FIRE: the BOOTSEL drive. */
+static bool ask_update(void) {
+    TFT_eSPI &tft = a8_tft();
+    tft.fillRect(0, LIST_Y, PANEL_W, ROWS * ROW_H, COL_BG);
+    tft.setTextFont(FONT);
+#ifdef PICO_TINY_SCREEN
+    tft.setTextColor(COL_TEXT, COL_BG);
+    tft.setCursor(TEXT_X, LIST_Y + 1 * ROW_H); tft.print("Restart to update");
+    tft.setCursor(TEXT_X, LIST_Y + 2 * ROW_H); tft.print("the firmware?");
+    tft.setTextColor(COL_HINT, COL_BG);
+    tft.setCursor(TEXT_X, LIST_Y + 4 * ROW_H); tft.print("Red:yes  Menu:no");
+#else
+    tft.setTextColor(COL_TEXT, COL_BG);
+    tft.setCursor(12, LIST_Y + 2 * ROW_H); tft.print("Restart to update the firmware?");
+    tft.setTextColor(COL_HINT, COL_BG);
+    tft.setCursor(12, LIST_Y + 3 * ROW_H + 6); tft.print("A drive shows up on your computer: copy");
+    tft.setCursor(12, LIST_Y + 4 * ROW_H + 6); tft.print("the new .uf2 file onto it.");
+    tft.setTextColor(COL_TEXT, COL_BG);
+    tft.setCursor(12, LIST_Y + 6 * ROW_H); tft.print("FIRE: restart      MENU / <: back");
+#endif
+    for (uint32_t t0 = millis(); a8_input_menu() && millis() - t0 < 1000; ) delay(10);
+    for (;;) {
+        const uint8_t b = a8_input_menu();
+        if (b & A8M_OK) return true;
+        if (b & (A8M_BACK | A8M_LEFT)) {
+            while (a8_input_menu()) delay(10);
+            return false;
+        }
+        delay(10);
+    }
+}
+
 static bool ask_drive(void) {
     TFT_eSPI &tft = a8_tft();
     tft.fillRect(0, LIST_Y, PANEL_W, ROWS * ROW_H, COL_BG);
@@ -756,6 +797,7 @@ const char *a8_menu_pick(void) {
     xl_dbg("[menu] %d games (%lu files), heap free %d\r\n", found, (unsigned long)list_files, rp2040.getFreeHeap());
 #endif
     for (int i = 0; i < found; i++) games[i].fav = a8_settings_path_fav(games[i].path);
+    menu_standalone = (watchdog_hw->scratch[HANDOFF_SCRATCH_HOST] & 0xFFFF0000u) != HANDOFF_HOST_QUAD_TAG;
     int settings_row = game_count;
     Game &settings = games[game_count++];
     settings.path[0] = 0;
@@ -978,6 +1020,19 @@ const char *a8_menu_pick(void) {
                     a8_settings_screen();
                     refresh_favs();
                     {   const int was = tab; tab_fix(); if (tab != was) { sel = 0; top = 0; } }
+                    draw_frame();
+                    draw_list(top, sel);
+                    prev = 0xFF;
+                    lr_was = A8M_LEFT | A8M_RIGHT;
+                    yellow_was = true;
+                    continue;
+                }
+                if (menu_standalone && idx == found + SYS_ROWS) {   /* Update firmware: asked first */
+                    if (ask_update()) {
+                        Serial.println("[menu] update firmware: BOOTSEL");
+                        delay(20);
+                        rp2040.rebootToBootloader();
+                    }
                     draw_frame();
                     draw_list(top, sel);
                     prev = 0xFF;
