@@ -34,6 +34,7 @@
 #include "ram_overlay.h"
 #ifdef A8_HEADLESS
 #include <hardware/structs/watchdog.h>
+#include <hardware/watchdog.h>
 #endif
 #ifdef PICO_XL
 /* The Duo Ultimate XL PCB's own parts (expander, flash clock, LCD clock,
@@ -263,6 +264,22 @@ void setup() {
     Serial.println("[a8] Pico2Atari8 " A8_VERSION);
 #ifdef PICO_XL
     xl_board_early();                  /* clk_peri, expander (buttons, USB-A 5 V), DB9 pins 7 / 8 */
+    /* MENU held 1 s as the board powers on (or after its RUN reset): the
+     * boot ROM's USB drive (BOOTSEL), for a new image without the pinhole
+     * - standalone only (2026-12-18: in its case now). Not after a restart
+     * of our own (a game left with MENU held: the watchdog's), nor when the
+     * adapter chain-booted us (its tag in scratch[0]). */
+    if (!watchdog_caused_reboot() &&
+        (watchdog_hw->scratch[HANDOFF_SCRATCH_HOST] & 0xFFFF0000u) != HANDOFF_HOST_QUAD_TAG &&
+        digitalRead(XL_EXP_PIN(XL_EXP_BIT_MENU)) == LOW) {
+        const uint32_t t0 = millis();
+        while (millis() - t0 < 1000 && digitalRead(XL_EXP_PIN(XL_EXP_BIT_MENU)) == LOW) delay(10);
+        if (digitalRead(XL_EXP_PIN(XL_EXP_BIT_MENU)) == LOW) {
+            Serial.println("[boot] MENU held: BOOTSEL");
+            delay(20);
+            rp2040.rebootToBootloader();
+        }
+    }
 #endif
     a8_debug_init();
     a8_flash_init();
