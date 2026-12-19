@@ -58,7 +58,8 @@ enum { A8U_UP = 1, A8U_DOWN = 2, A8U_LEFT = 4, A8U_RIGHT = 8, A8U_A = 16, A8U_B 
 struct A8UsbDiag {
     bool pad[2], keyboard;        /* player 1's, player 2's pad */
     uint16_t vid[2], pid[2];
-    uint32_t buttons[2];          /* A8U_* */
+    uint32_t buttons[2];          /* A8U_* (through its profile, if it has one: 2026-12-18) */
+    bool mapped[2];               /* it has a profile (Settings > Players > Set up a USB pad) */
     uint16_t numbers[2];          /* its buttons 1-16 held (bit n - 1; read by its layout) */
     uint8_t raw[2][16], raw_len[2];   /* their last reports */
     uint8_t kbd[8];               /* the keyboard's last report */

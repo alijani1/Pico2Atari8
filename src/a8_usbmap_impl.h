@@ -8,6 +8,9 @@
 #define A8_USBMAP_PROFILES_DONE 1
 #include "pico_romfs.h"
 
+// TODO: built-in profiles for common pads by USB ID (SDL's gamecontrollerdb:
+// each pad's buttons by position - a, b, x, y as south, east, west, north),
+// so those work without the set-up; a profile on the card still wins.
 static const char *const USBMAP_PATH = "/USBPADS.TXT";
 enum { UF_FIRE, UF_GREEN, UF_YELLOW, UF_BLUE, UF_L, UF_R, UF_SELECT, UF_START, UF_HOME, UF_COUNT };
 static const char *const USBMAP_KEY[UF_COUNT] = { "fire", "green", "yellow", "blue", "l", "r",

@@ -651,7 +651,9 @@ void a8_input_usb_diag(A8UsbDiag *d) {
     for (int n = 0; n < 2; n++) {
         d->pad[n] = usb_pads_connected(n);
         usb_pads_ids(n, &d->vid[n], &d->pid[n]);
-        d->buttons[n] = usb_pads_buttons(n);
+        /* (as games see it: through its profile, its steering stick) */
+        d->mapped[n] = usbmap_of(n) != nullptr;
+        d->buttons[n] = d->mapped[n] ? padb(n) | usbmap_stick_dirs(n) : usb_pads_buttons(n);
         d->numbers[n] = usb_pads_numbers(n);
         d->raw_len[n] = (uint8_t)usb_pads_raw(n, d->raw[n]);
     }

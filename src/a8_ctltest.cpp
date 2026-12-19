@@ -176,6 +176,16 @@ static void draw_usb(int y) {
         if (d.pad[n]) text_at(4, y, COL_ON, "PAD %d %04x:%04x %-24s#%-12s", n + 1, d.vid[n], d.pid[n], hex, num);
         else          text_at(4, y, COL_HINT, "PAD %d not plugged %-34s", n + 1, "");
         int x = 4;
+        if (d.mapped[n]) {                               /* its profile: the unit's names */
+            static const char *const M[13] = { "U", "D", "L", "R", "FIRE", "GRN", "YEL", "BLU", "L1", "R1",
+                                               "SEL", "STA", "HOME" };
+            static const uint32_t B[13] = { A8U_UP, A8U_DOWN, A8U_LEFT, A8U_RIGHT, A8U_B, A8U_A, A8U_X, A8U_Y,
+                                            A8U_L, A8U_R, A8U_SELECT, A8U_START, A8U_MENU };
+            for (int i = 0; i < 13; i++) {
+                lamp(x, y + 10, M[i], d.buttons[n] & B[i]);
+                x += (int)strlen(M[i]) * 6 + 9;
+            }
+        } else
         for (int i = 0; i < 12; i++) {
             lamp(x, y + 10, N[i], d.buttons[n] & (1u << i));
             x += (int)strlen(N[i]) * 6 + 10;
