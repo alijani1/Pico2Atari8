@@ -851,12 +851,17 @@ static void icon_gear(int cx, int cy, uint16_t bg) {
     tft.fillCircle(cx, cy, 4, ICON_GEAR);
     tft.fillCircle(cx, cy, 1, bg);
 }
+/* (a 2600 game's database entry is looked up in the background now -
+ * db_lookup_next, between key presses: reading its ROM for its MD5 stalled
+ * the list as rows came into view, 2026-12-19; until then "Atari 2600" and
+ * no controller) */
+static bool db_pending(int idx) { return games[idx].db == 0xFF && !strcmp(games[idx].kind, "2600"); }
 static int game_type(int idx) {
     Game &g = games[idx];
     const int t = g.info & A8_GI_TYPE;
     if (t != A8_GI_NONE) return t;
     if (!strcmp(g.kind, "2600")) {
-        if (g.db == 0xFF) g.db = (uint8_t)vcs_db_stick(g.path);   /* 0 none, 1 paddle, 2 driving */
+        if (g.db == 0xFF) return A8_GI_NONE;                     /* (not looked up yet) */
         if (g.db == 1) return A8_GI_PADDLE;
         if (g.db == 2) return A8_GI_DRIVING;
         return A8_GI_STICK;
@@ -1153,6 +1158,35 @@ static void draw_list(int top, int sel) {
     if (found == 0 && tab != TAB_SYS) draw_empty();   /* (the gear's rows fill the list since 2026-12-19) */
 }
 
+#if !defined(PICO_TINY_SCREEN)
+/* One 2600 game's database entry looked up (its controller), when nothing
+ * is pressed: the rows on screen first, then the next 30 - and its row
+ * drawn again if it's on screen. false: none left to look up there. */
+static bool db_lookup_next(int top, int sel) {
+#ifdef A8_UI_FONTS
+    const int first = cards() ? sel - 1 : top;
+#else
+    const int first = top;
+#endif
+    const int shown = rows_shown(), n = view_n();
+    for (int pos = first < 0 ? 0 : first; pos < first + shown + 30 && pos < n; pos++) {
+        const int idx = view_at(pos);
+        if (idx >= found || !db_pending(idx)) continue;
+        games[idx].db = (uint8_t)vcs_db_stick(games[idx].path);   /* 0 none, 1 paddle, 2 driving */
+        if (pos < first + shown) {
+#ifdef A8_UI_FONTS
+            if (cards()) draw_cards(sel);
+            else
+#endif
+            draw_row(pos, top, pos == sel);
+            UF_END();
+        }
+        return true;
+    }
+    return false;
+}
+#endif
+
 static void draw_empty(void) {
     TFT_eSPI &tft = a8_tft();
 #ifdef PICO_TINY_SCREEN
@@ -1389,6 +1423,13 @@ const char *a8_menu_pick(void) {
             held_since = 0;
         }
         prev = b;
+#if !defined(PICO_TINY_SCREEN)
+        {   /* (nothing pressed for 150 ms: a 2600 game's controller looked up) */
+            static uint32_t busy_at = 0;
+            if (raw || pressed) busy_at = now;
+            else if (now - busy_at > 150 && tab != TAB_SYS) db_lookup_next(top, sel);
+        }
+#endif
 
         /* a Settings row's value being changed: LEFT / RIGHT change it (held:
          * repeated); FIRE, MENU, up or down end that - saved */

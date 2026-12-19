@@ -766,6 +766,8 @@ void a8_input_usb_diag(A8UsbDiag *d) {
         d->buttons[n] = d->mapped[n] ? padb(n) | usbmap_stick_dirs(n) : usb_pads_buttons(n) | usb_pads_stick_dirs(n);
         d->numbers[n] = usb_pads_numbers(n);
         d->raw_len[n] = (uint8_t)usb_pads_raw(n, d->raw[n]);
+        d->sticks[n] = !d->pad[n] || !usb_pads_analog(n) ? 0 : usb_pads_analog2(n) ? 2 : 1;
+        for (int a = 0; a < 4; a++) d->axis[n][a] = (int16_t)(a < 2 * d->sticks[n] ? usb_pads_axis(n, a) : 0);
     }
     d->keyboard = usb_pads_keyboard();
     for (int i = 0; i < 8; i++) d->kbd[i] = usb_pads_kbd_report()[i];

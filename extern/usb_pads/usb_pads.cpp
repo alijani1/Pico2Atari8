@@ -242,6 +242,11 @@ extern "C" void tuh_umount_cb(uint8_t dev) { Serial.printf("[usb] device %u disc
 
 /* A pad's report, as it came (USB or usb_pads_ext_report): its state. */
 static void usb_pad_report(UsbPad &p, uint8_t const *r, uint16_t len) {
+    /* (a device with two pads' reports - the iCode adapter's ports, the Duo
+     * XL as a BT pad: both pads are given each report - only its own ID's
+     * is this pad's; its raw bytes were the other's too, and the Controller
+     * test showed BT 2 the same as BT 1, 2026-12-19) */
+    if (!p.fixed && p.lay.id && (!len || r[0] != p.lay.id)) return;
     uint16_t n = len < sizeof(p.raw) ? len : sizeof(p.raw);
     for (uint16_t i = 0; i < n; i++) p.raw[i] = r[i];
     p.raw_len = (uint8_t)n;

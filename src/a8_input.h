@@ -74,6 +74,11 @@ struct A8UsbDiag {
     bool mapped[A8_DIAG_PADS];          /* it has a profile (Settings > Players > Set up a USB pad) */
     uint16_t numbers[A8_DIAG_PADS];     /* its buttons 1-16 held (bit n - 1; read by its layout) */
     uint8_t raw[A8_DIAG_PADS][16], raw_len[A8_DIAG_PADS];   /* their last reports */
+    /* (2026-12-19) its analog axes, -1000 .. +1000 of their range: X, Y (the
+     * left stick; an iCode adapter's paddle pair: A, B), the right stick's
+     * X, Y; sticks: 0 none, 1 the left, 2 both */
+    int16_t axis[A8_DIAG_PADS][4];
+    uint8_t sticks[A8_DIAG_PADS];
     uint8_t kbd[8];               /* the keyboard's last report */
     int key;                      /* the Atari key it types now, or -1 */
 };

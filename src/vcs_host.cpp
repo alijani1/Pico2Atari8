@@ -417,7 +417,10 @@ int vcs_db_stick(const char *path) {
     if (dot && !strcasecmp(dot, ".zip")) return 0;   /* (its game unpacked only to play it) */
     md5_ctx c;
     md5_init(&c);
-    uint8_t buf[512];
+    /* (2 KB a peek, 512 bytes until 2026-12-19: each opens the file again on
+     * the SD card - a 32 KB game took ~50 ms, the list stalled; static: not
+     * on the stack) */
+    static uint8_t buf[2048];
     size_t size = 0;
     if (!romfs_peek(path, 0, buf, 1, &size) || size == 0 || size > 65536) return 0;   /* (its size) */
     for (size_t at = 0; at < size; ) {         /* (a peek at a time: the screen buffer holds the list) */
@@ -426,6 +429,7 @@ int vcs_db_stick(const char *path) {
         if (!romfs_peek(path, (long)at, buf, n, &sz)) return 0;
         md5_update(&c, buf, n);
         at += n;
+        pico_audio_menu_poll();                /* (the menu music meanwhile) */
     }
     uint8_t md5[16];
     md5_final(&c, md5);

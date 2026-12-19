@@ -195,25 +195,52 @@ static void draw_usb(int y) {
 #else
     const int rows = 2, step = 26, ly = 10;
 #endif
+    int raw_pad = -1;                                    /* (the pad whose report changed last: its bytes) */
     for (int row = 0; row < rows; row++, y += step) {
         const bool bt = row >= 2;
         const int n = row;
-        char hex[28] = "", num[20] = "";
-        for (int i = 0; i < d.raw_len[n] && i < 8; i++) snprintf(hex + i * 3, 4, "%02x ", d.raw[n][i]);
+        char hex[52] = "", num[20] = "";
+        for (int i = 0; i < d.raw_len[n] && i < 16; i++) snprintf(hex + i * 3, 4, "%02x ", d.raw[n][i]);
         for (int i = 0; i < 16; i++)                     /* the buttons held, by number */
             if (d.numbers[n] & (1u << i)) snprintf(num + strlen(num), sizeof(num) - strlen(num), "%d ", i + 1);
+        /* (2026-12-19: its name, its ID, its axes as bars - X, Y, the right
+         * stick's X, Y: an adapter's paddle B is its Y - and the buttons held
+         * by number; its report's bytes on a line of their own, below - the
+         * row showed the first 8 only: a 16-bit Y never in them) */
         char line[64];
-        if (bt && d.pad[n]) snprintf(line, sizeof(line), "BT  %d %04x:%04x %-24s#%-12s", row - 1, d.vid[n], d.pid[n], hex, num);
-        else if (bt)       snprintf(line, sizeof(line), "BT  %d not connected %-31s", row - 1, "");
-        else if (d.pad[n]) snprintf(line, sizeof(line), "PAD %d %04x:%04x %-24s#%-12s", n + 1, d.vid[n], d.pid[n], hex, num);
-        else               snprintf(line, sizeof(line), "PAD %d not plugged %-34s", n + 1, "");
+        const char *nm = bt ? "BT " : "USB";
+        const int k = bt ? row - 1 : n + 1;
+        if (d.pad[n]) snprintf(line, sizeof(line), "%s %d %04x:%04x", nm, k, d.vid[n], d.pid[n]);
+        else snprintf(line, sizeof(line), "%s %d %-9s", nm, k, "none");   /* (15 at most: the bars at 100) */
+        /* (what's drawn, to tell a change: the bars' places, the numbers) */
+        char key[64];
+        int bar[4];
+        for (int a = 0; a < 4; a++) bar[a] = a < 2 * d.sticks[n] ? (d.axis[n][a] + 1000) * 26 / 2000 : -1;
+        snprintf(key, sizeof(key), "%s|%d %d %d %d|%s", line, bar[0], bar[1], bar[2], bar[3], num);
+        static char hex_last[4][52];
+        if (strcmp(hex, hex_last[row])) { strcpy(hex_last[row], hex); if (d.pad[n]) raw_pad = n; }
         const uint32_t lamps = d.buttons[n] ^ (d.mapped[n] ? 0x80000000u : 0);
-        if (usb_last_valid[row] && lamps == usb_last_lamps[row] && !strcmp(line, usb_last_line[row])) continue;
+        if (usb_last_valid[row] && lamps == usb_last_lamps[row] && !strcmp(key, usb_last_line[row])) continue;
         const bool lamps_same = usb_last_valid[row] && lamps == usb_last_lamps[row];
         usb_last_valid[row] = true;
         usb_last_lamps[row] = lamps;
-        strcpy(usb_last_line[row], line);
+        strcpy(usb_last_line[row], key);
         text_at(4, y, d.pad[n] ? COL_ON : COL_HINT, "%s", line);
+        {   /* the axes: a bar each, its letter before it (none: dark) */
+            TFT_eSPI &tft = a8_tft();
+            static const char *const AX[4] = { "X", "Y", "RX", "RY" };
+            int bx = 100;
+            for (int a = 0; a < 4; a++) {
+                const int lw = (int)strlen(AX[a]) * 6;
+                text_at(bx, y, bar[a] >= 0 ? COL_TEXT : COL_OFF, "%s", AX[a]);
+                const int x0 = bx + lw + 2;
+                tft.fillRect(x0, y, 30, 7, COL_OFF);
+                tft.drawFastVLine(x0 + 15, y, 7, COL_BOX);   /* (its centre) */
+                if (bar[a] >= 0) tft.fillRect(x0 + 1 + bar[a], y, 3, 7, COL_DOT);
+                bx = x0 + 34;
+            }
+            text_at(bx, y, COL_ON, "%-9s", num[0] ? num : "");
+        }
 #if XL_DEBUG_UART
         {   /* (debug builds: what the lamps are drawn from, as it changes - a
              * BT pad's lamps never lit, 2026-12-19) */
@@ -260,7 +287,18 @@ static void draw_usb(int y) {
         if (rows == 4) text_at(80, 160, COL_ON, "KEYBOARD mod %02x keys %-15s atari %-3s", d.kbd[0], k, a);
         else text_at(4, y + 42, COL_ON, "USB KEYBOARD mod %02x keys %-15s atari %-3s", d.kbd[0], k, a);
     } else {
-        if (rows == 4) text_at(80, 160, COL_HINT, "KEYBOARD not plugged                    ");
+        if (rows == 4) {
+            /* (no keyboard: the report of the pad that changed last, its
+             * bytes - 13 fit; 2026-12-19) */
+            static int raw_shown = -1;
+            if (raw_pad >= 0) raw_shown = raw_pad;
+            if (raw_shown >= 0 && d.pad[raw_shown]) {
+                char h[40] = "";
+                for (int i = 0; i < d.raw_len[raw_shown] && i < 12; i++) snprintf(h + i * 3, 4, "%02x ", d.raw[raw_shown][i]);
+                text_at(80, 160, COL_HINT, "%s %d: %-36s", raw_shown >= 2 ? "BT" : "USB",
+                        raw_shown >= 2 ? raw_shown - 1 : raw_shown + 1, h);
+            } else text_at(80, 160, COL_HINT, "KEYBOARD not plugged                    ");
+        }
         else text_at(4, y + 42, COL_HINT, "USB KEYBOARD not plugged                              ");
     }
 }
