@@ -556,7 +556,7 @@ static uint32_t usb_buttons(void) {
     }
     /* (a pad of its own player: its HOME still MENU) */
     const uint32_t own = (usb_in_game && usb1_apart ? padb(0) : 0) | padb(1);
-    return (usb_in_game && usb1_apart ? 0 : padb(0)) | (usb_in_game ? 0 : usb_pads_stick_dirs(0)) |
+    return (usb_in_game && usb1_apart ? 0 : padb(0)) | (usb_in_game ? 0 : usbmap_stick_dirs(0)) |
            usb_kbd_buttons() | (own & A8U_MENU);
 }
 
@@ -567,12 +567,12 @@ static uint32_t usb_buttons(void) {
  * sensitivity), else joystick directions (a 30 % dead zone) - but the
  * centre and travel are the device's own logical range (its report
  * descriptor), not learnt. Pad n (0, 1); false / 0: no analog stick. */
-static bool usb_analog(int n) { return usb_pads_analog(n); }
+static bool usb_analog(int n) { return usbmap_analog(n);    /* (its profile: which stick steers) */ }
 /* (An axis as -1000 .. +1000 of its range: usb_pads_axis, usb_pads.cpp.) */
 
 static bool usb_pots(int n, int16_t *px, int16_t *py) {
     if (!usb_analog(n)) return false;
-    const int x = usb_pads_axis(n, 0), y = usb_pads_axis(n, 1);
+    const int x = usbmap_axis(n, 0), y = usbmap_axis(n, 1);
     *px = (int16_t)(x > 0 ? POT_CENTRE + x * (POT_MAX - POT_CENTRE) / 1000
                           : POT_CENTRE + x * (POT_CENTRE - POT_MIN) / 1000);
     *py = (int16_t)(y > 0 ? POT_CENTRE + y * (POT_MAX - POT_CENTRE) / 1000
@@ -582,14 +582,14 @@ static bool usb_pots(int n, int16_t *px, int16_t *py) {
 
 static int16_t usb_paddle(int n) {
     static const int GAIN_PCT[A8_PADDLES_LEVELS] = { 100, 100, 100, 125, 167 };   /* (joycon_paddle's) */
-    const int x = usb_pads_axis(n, 0);
+    const int x = usbmap_axis(n, 0);
     int v = 114 - a8_settings_game_paddle_ofs() - x * 113 * GAIN_PCT[a8_settings.paddles] / 100 / 1000;
     return (int16_t)(v < 1 ? 1 : v > 228 ? 228 : v);
 }
 
 static uint8_t usb_stick_dirs(int n) {
     if (!usb_analog(n)) return 0;
-    const int x = usb_pads_axis(n, 0), y = usb_pads_axis(n, 1);
+    const int x = usbmap_axis(n, 0), y = usbmap_axis(n, 1);
     uint8_t d = 0;
     if (x < -300) d |= A8_LEFT;
     if (x > 300)  d |= A8_RIGHT;
@@ -1403,7 +1403,7 @@ static uint8_t menu_usb(uint8_t b) {
     /* the pad's A: OK; B and the keyboard's Esc / Backspace: back; X: Game
      * Settings (Green on the other devices); Enter: OK */
     /* (player 2's pad too: D-pad / stick, A, B, X, Start as player 1's) */
-    const uint32_t u2 = padb(1) | usb_pads_stick_dirs(1);
+    const uint32_t u2 = padb(1) | usbmap_stick_dirs(1);
     /* (the pads' own buttons: the keyboard's fire keys share B's slot, and
      * Alt shouldn't be "back" here - the keyboard has Enter and Esc) */
     const uint32_t u = padb(0) | (u2 & ~(A8U_START | A8U_SELECT));

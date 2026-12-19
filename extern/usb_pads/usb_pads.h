@@ -65,7 +65,8 @@ uint16_t usb_pads_numbers(int n);      /* HID buttons 1-16 held (bit n - 1; not 
 bool     usb_pads_analog(int n);       /* it has an analog X axis (by its descriptor) */
 /* Axis 0 X, 1 Y as -1000 .. +1000 of the range its descriptor gives (0:
  * centre; + right / down); 0 if none. */
-int      usb_pads_axis(int n, int axis);
+int      usb_pads_axis(int n, int axis);   /* (axis 2, 3: the right stick's X, Y - 2026-12-18) */
+bool     usb_pads_analog2(int n);      /* it has a right stick (Z / Rz or Rx / Ry) */
 /* The same axis as it came: its value and its descriptor's logical range
  * (a test screen; 0s if none). */
 void     usb_pads_axis_raw(int n, int axis, int32_t *value, int32_t *lmin, int32_t *lmax);

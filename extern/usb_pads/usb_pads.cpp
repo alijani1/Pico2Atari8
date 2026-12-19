@@ -21,6 +21,7 @@ struct PadLayout {
     bool ok;
     uint8_t id;                                          /* its report ID (0: none) */
     HidField x, y, hat;
+    HidField rx, ry;                                     /* a right stick: Z / Rz (or Rx / Ry) - 2026-12-18 */
     uint16_t btn_bit[16];                                /* button n + 1's bit; 0xFFFF: none */
 };
 struct UsbPad {
@@ -31,6 +32,7 @@ struct UsbPad {
     uint16_t numbers;                                    /* buttons 1-16 held (bit n - 1) */
     uint32_t adirs;                                      /* USBP_* directions of its X / Y axes */
     int32_t ax, ay;                                      /* its X / Y as reported (lay.x / lay.y ranges) */
+    int32_t arx, ary;                                    /* its right stick (lay.rx / lay.ry) */
     uint8_t raw[16], raw_len;                            /* its last report as it came */
     uint32_t failing_since;                              /* its reports failing (0: they aren't) */
     bool fixed;                                          /* the SNES-style pad's known report */
@@ -144,6 +146,10 @@ static void hid_parse_layout(const uint8_t *d, uint16_t len, PadLayout &L) {
                     if (page == 0x01 && usage == 0x30 && !L.x.size) { L.x = fld; used = true; }
                     else if (page == 0x01 && usage == 0x31 && !L.y.size) { L.y = fld; used = true; }
                     else if (page == 0x01 && usage == 0x39 && !L.hat.size) { L.hat = fld; used = true; }
+                    /* (a right stick: Z + Rz on most pads, Rx + Ry on some -
+                     * the first seen of each) */
+                    else if (page == 0x01 && (usage == 0x32 || usage == 0x33) && !L.rx.size) { L.rx = fld; used = true; }
+                    else if (page == 0x01 && (usage == 0x35 || usage == 0x34) && !L.ry.size) { L.ry = fld; used = true; }
                     else if (page == 0x09 && usage >= 1 && usage <= 16 && L.btn_bit[usage - 1] == 0xFFFF) {
                         L.btn_bit[usage - 1] = bit;
                         used = true;
@@ -171,7 +177,8 @@ static int32_t hid_field(const uint8_t *r, uint16_t len, const HidField &f) {
 
 /* Any pad, by its layout: false if the report isn't the one with the pad. */
 static bool usb_parse_layout(const PadLayout &L, const uint8_t *r, uint16_t len, uint32_t *buttons,
-                             uint16_t *numbers, uint32_t *adirs, int32_t *ax, int32_t *ay) {
+                             uint16_t *numbers, uint32_t *adirs, int32_t *ax, int32_t *ay,
+                             int32_t *arx, int32_t *ary) {
     if (L.id) {
         if (!len || r[0] != L.id) return false;
         r++;
@@ -193,6 +200,11 @@ static bool usb_parse_layout(const PadLayout &L, const uint8_t *r, uint16_t len,
         if (v > c + q) ad |= a ? USBP_DOWN : USBP_RIGHT;
     }
     *adirs = ad;
+    {   /* the right stick's values, as they are */
+        const int32_t v = hid_field(r, len, L.rx), w = hid_field(r, len, L.ry);
+        if (v != INT32_MIN) *arx = v;
+        if (w != INT32_MIN) *ary = w;
+    }
     const int32_t h = hid_field(r, len, L.hat);
     if (h != INT32_MIN) {
         static const uint32_t HAT[8] = { USBP_UP, USBP_UP | USBP_RIGHT, USBP_RIGHT, USBP_DOWN | USBP_RIGHT,
@@ -303,17 +315,24 @@ extern "C" void tuh_hid_report_received_cb(uint8_t dev, uint8_t idx, uint8_t con
             p.raw_len = (uint8_t)n;
             if (p.fixed) {
                 p.buttons = usb_parse_pad(r, len);
-                p.numbers = 0;
+                /* (its buttons numbered too, for a button profile - 2026-12-18:
+                 * X 1, A 2, B 3, Y 4, L 5, R 6, Select 7, Start 8) */
+                uint16_t num = 0;
+                if (len >= 6) num |= (uint16_t)((r[5] >> 4) & 0x0F);
+                if (len >= 7) num |= (uint16_t)((r[6] & 0x03) << 4) | (uint16_t)(((r[6] >> 4) & 0x03) << 6);
+                p.numbers = num;
             } else {
                 uint32_t b, ad;
                 uint16_t num;
-                int32_t x = p.ax, y = p.ay;
-                if (usb_parse_layout(p.lay, r, len, &b, &num, &ad, &x, &y)) {
+                int32_t x = p.ax, y = p.ay, rx = p.arx, ry = p.ary;
+                if (usb_parse_layout(p.lay, r, len, &b, &num, &ad, &x, &y, &rx, &ry)) {
                     p.buttons = b;
                     p.numbers = num;
                     p.adirs = ad;
                     p.ax = x;
                     p.ay = y;
+                    p.arx = rx;
+                    p.ary = ry;
                 }
             }
         }
@@ -438,7 +457,19 @@ static int usb_axis_norm(const HidField &f, int32_t v) {
 extern "C" int usb_pads_axis(int n, int axis) {
     if (n < 0 || n >= 2) return 0;
     const UsbPad &p = usb_pads[n];
-    return axis ? usb_axis_norm(p.lay.y, p.ay) : usb_axis_norm(p.lay.x, p.ax);
+    switch (axis) {
+    case 0:  return usb_axis_norm(p.lay.x, p.ax);
+    case 1:  return usb_axis_norm(p.lay.y, p.ay);
+    case 2:  return usb_axis_norm(p.lay.rx, p.arx);      /* the right stick */
+    case 3:  return usb_axis_norm(p.lay.ry, p.ary);
+    default: return 0;
+    }
+}
+
+extern "C" bool usb_pads_analog2(int n) {
+    if (!usb_pads_connected(n)) return false;
+    const UsbPad &p = usb_pads[n];
+    return !p.fixed && p.lay.rx.size && p.lay.rx.lmax > p.lay.rx.lmin && p.lay.ry.size;
 }
 
 extern "C" void usb_pads_axis_raw(int n, int axis, int32_t *value, int32_t *lmin, int32_t *lmax) {
