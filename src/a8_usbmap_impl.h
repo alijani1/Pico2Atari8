@@ -26,6 +26,8 @@ struct UsbProfile {
     int8_t num[UF_COUNT];                  /* HID button 0..15 (1..16 in the file), -1: none */
     uint8_t dirs;                          /* UD_* */
     int8_t dnum[4];                        /* UD_BUTTONS: up, down, left, right's buttons */
+    int8_t back;                           /* the menus' back (usually B) - menus only, so it may
+                                            * share a game button, not FIRE's (2026-12-18) */
 };
 static const int USBMAP_MAX = 16;
 static UsbProfile usbmap[USBMAP_MAX];
@@ -86,6 +88,12 @@ static uint32_t usbmap_stick_dirs(int pad) {
     return (x < -500 ? A8U_LEFT : 0) | (x > 500 ? A8U_RIGHT : 0) | (y < -500 ? A8U_UP : 0) | (y > 500 ? A8U_DOWN : 0);
 }
 
+/* pad n's Back (menus) held */
+static bool usbmap_back_held(int pad) {
+    const UsbProfile *u = usbmap_of(pad);
+    return u && u->back >= 0 && ((usb_pads_numbers(pad) >> u->back) & 1);
+}
+
 static int usbmap_key_num(const char *line, const char *k) {
     char key[12];
     snprintf(key, sizeof(key), " %s=", k);
@@ -119,6 +127,7 @@ void a8_usbmap_load(void) {
                 for (int m = 0; m < UD_MODES; m++)
                     if (!strncmp(d + 6, USBMAP_DIRS[m], strlen(USBMAP_DIRS[m]))) u.dirs = (uint8_t)m;
             for (int k = 0; k < 4; k++) u.dnum[k] = (int8_t)usbmap_key_num(line, USBMAP_DKEY[k]);
+            u.back = (int8_t)usbmap_key_num(line, "back");
             usbmap_n++;
         }
         line = next;
@@ -136,6 +145,7 @@ static bool usbmap_save(void) {
         const UsbProfile &u = usbmap[i];
         len += snprintf(buf + len, 2048 - len, "%04x:%04x", u.vid, u.pid);
         for (int f = 0; f < UF_COUNT; f++) len += snprintf(buf + len, 2048 - len, " %s=%d", USBMAP_KEY[f], u.num[f] + 1);
+        len += snprintf(buf + len, 2048 - len, " back=%d", u.back + 1);
         len += snprintf(buf + len, 2048 - len, " dirs=%s", USBMAP_DIRS[u.dirs < UD_MODES ? u.dirs : 0]);
         if (u.dirs == UD_BUTTONS)
             for (int k = 0; k < 4; k++) len += snprintf(buf + len, 2048 - len, " %s=%d", USBMAP_DKEY[k], u.dnum[k] + 1);
@@ -186,9 +196,10 @@ static bool usbmap_pad_idle(const PadNow &p) { return !p.num && !p.hat && !p.lst
 /* the page: row 0 what steers, then the nine buttons, then Save and
  * Cancel side by side (2026-12-18: the pad's own stick / D-pad moves
  * between them once it steers, its FIRE presses Save or Cancel) */
-static const int UM_ROWS = 1 + UF_COUNT;
+static const int UM_BACK = 1 + UF_COUNT;       /* Back (menus): after HOME */
+static const int UM_ROWS = 2 + UF_COUNT;
 static const int UM_SAVE = UM_ROWS, UM_CANCEL = UM_ROWS + 1;
-static const int UM_Y0 = 54, UM_RH = 15;
+static const int UM_Y0 = 52, UM_RH = 15;
 
 static void usbmap_value(const UsbProfile &u, int row, char *t, size_t cap) {
     if (row == 0) {
@@ -202,14 +213,15 @@ static void usbmap_value(const UsbProfile &u, int row, char *t, size_t cap) {
         snprintf(t, cap, "Buttons U%s D%s L%s R%s", n[0], n[1], n[2], n[3]);
         return;
     }
-    const int k = u.num[row - 1];
+    const int k = row == UM_BACK ? u.back : u.num[row - 1];
     if (k >= 0) snprintf(t, cap, "Button %d", k + 1);
     else snprintf(t, cap, "-");
 }
 
 static void usbmap_row(const UsbProfile &u, int row, bool cur, bool flash_on) {
     static const char *const LABEL[UM_ROWS] = { "Directions", "FIRE", "Green", "Yellow", "Blue", "Left shoulder",
-                                                "Right shoulder", "SELECT", "START", "HOME (menu)" };
+                                                "Right shoulder", "SELECT", "START", "HOME (menu)",
+                                                "Back (menus)" };
     TFT_eSPI &tft = a8_tft();
     const int y = UM_Y0 + row * UM_RH;
     const uint16_t bg = cur ? 0x2A69 : TFT_BLACK;
@@ -229,27 +241,27 @@ static void usbmap_row(const UsbProfile &u, int row, bool cur, bool flash_on) {
 /* the two buttons at the bottom */
 static void usbmap_buttons(int row) {
     TFT_eSPI &tft = a8_tft();
-    const int y = UM_Y0 + UM_ROWS * UM_RH + 4;
+    const int y = UM_Y0 + UM_ROWS * UM_RH + 2;
     static const char *const T[2] = { "Save", "Cancel" };
     for (int b = 0; b < 2; b++) {
         const int x = b ? 172 : 28, w = 120;
         const bool cur = row == UM_SAVE + b;
         const uint16_t fg = b ? TFT_RED : TFT_GREEN, bg = cur ? fg : TFT_BLACK;
-        tft.fillRoundRect(x, y, w, 20, 4, bg);
-        tft.drawRoundRect(x, y, w, 20, 4, fg);
+        tft.fillRoundRect(x, y, w, 18, 4, bg);
+        tft.drawRoundRect(x, y, w, 18, 4, fg);
         tft.setTextFont(2);
         tft.setTextColor(cur ? TFT_BLACK : fg, bg);
-        tft.setCursor(x + (w - tft.textWidth(T[b])) / 2, y + 2);
+        tft.setCursor(x + (w - tft.textWidth(T[b])) / 2, y + 1);
         tft.print(T[b]);
     }
 }
 
 static void usbmap_prompt(const char *t) {
     TFT_eSPI &tft = a8_tft();
-    tft.fillRect(0, 30, 320, 22, TFT_BLACK);
+    tft.fillRect(0, 27, 320, 17, TFT_BLACK);
     tft.setTextFont(2);
     tft.setTextColor(TFT_CYAN, TFT_BLACK);
-    tft.setCursor(12, 32);
+    tft.setCursor(12, 28);
     tft.print(t);
 }
 
@@ -271,7 +283,7 @@ static void usbmap_frame(int pad, uint16_t vid, uint16_t pid) {
     tft.drawFastHLine(0, 25, 320, TFT_DARKGREY);
     tft.setTextFont(1);
     tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
-    tft.setCursor(8, 231);
+    tft.setCursor(12, 43);                      /* (under the prompt: the rows fill the rest) */
     tft.print("Unit: Red skip/press  Green save  MENU cancel  Up/Down");
 }
 
@@ -306,6 +318,7 @@ void a8_usbmap_screen(void) {
         for (int f = 0; f < UF_COUNT; f++) u.num[f] = -1;
         u.dirs = UD_DEFAULT;
         for (int k = 0; k < 4; k++) u.dnum[k] = -1;
+        u.back = -1;
     }
     bool dirs_set = had >= 0;                /* the pad steers this page from then on */
     bool flash[UM_ROWS] = {};
@@ -318,7 +331,8 @@ void a8_usbmap_screen(void) {
     auto prompt = [&]() {
         static const char *const P[UM_ROWS] = { nullptr, "FIRE (the main button)", "Green", "Yellow", "Blue",
                                                 "the left shoulder", "the right shoulder", "SELECT", "START",
-                                                "HOME (back to the menu)" };
+                                                "HOME (back to the menu)",
+                                                "Back in the menus (usually B)" };
         static const char *const D[4] = { "UP", "DOWN", "LEFT", "RIGHT" };
         char t[64];
         if (row == UM_SAVE) snprintf(t, sizeof(t), "FIRE: save this pad's buttons");
@@ -331,6 +345,11 @@ void a8_usbmap_screen(void) {
     /* a button number: off every other row first (picked twice: the other
      * row cleared, flashing until set again) */
     auto take = [&](int k, int keep_row, int keep_sub) {
+        if (keep_row == UM_BACK) {                    /* (Back: any button but FIRE's) */
+            if (u.num[UF_FIRE] == k) { u.num[UF_FIRE] = -1; flash[1] = true; }
+            return;
+        }
+        if (u.back == k && (keep_row == 1 || keep_row == 0)) { u.back = -1; flash[UM_BACK] = true; }
         for (int f = 0; f < UF_COUNT; f++)
             if (u.num[f] == k && !(keep_row == f + 1)) { u.num[f] = -1; flash[f + 1] = true; }
         if (u.dirs == UD_BUTTONS)
@@ -392,7 +411,8 @@ void a8_usbmap_screen(void) {
                 if (sub == 0) { u.dirs = UD_DEFAULT; dirs_set = true; next_row(); }
                 else { u.dnum[sub] = -1; if (++sub > 3) next_row(); }
             } else {
-                u.num[row - 1] = -1;
+                if (row == UM_BACK) u.back = -1;
+                else u.num[row - 1] = -1;
                 flash[row] = false;
                 next_row();
             }
@@ -438,7 +458,8 @@ void a8_usbmap_screen(void) {
                 if (++sub > 3) { dirs_set = true; next_row(); }
             } else if (row > 0 && k >= 0) {
                 take(k, row, 0);
-                u.num[row - 1] = (int8_t)k;
+                if (row == UM_BACK) u.back = (int8_t)k;
+                else u.num[row - 1] = (int8_t)k;
                 flash[row] = false;
                 next_row();
             }
