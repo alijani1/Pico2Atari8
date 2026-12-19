@@ -898,8 +898,11 @@ const char *a8_menu_pick(void) {
 
         if (pressed & A8M_BACK) {
             /* MENU: back to the Quad on release */
+            /* (standalone - no adapter chain-booted us - nothing to go back
+             * to: MENU does nothing here; it was a restart into this same
+             * list - 2026-12-18) */
             while (a8_input_menu() & A8M_BACK) delay(10);
-            handoff_exit_to_cartreader();
+            if (!menu_standalone) handoff_exit_to_cartreader();
         }
         /* Yellow (until 2026-12-17) / the stick's right: the next tab (one with games), left:
          * the one before; the same game kept if it's in that one too */
