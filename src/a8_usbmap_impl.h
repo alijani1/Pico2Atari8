@@ -183,9 +183,12 @@ static PadNow usbmap_pad_now(int pad) {
 }
 static bool usbmap_pad_idle(const PadNow &p) { return !p.num && !p.hat && !p.lstick && !p.rstick; }
 
-/* the page: row 0 what steers, then the nine buttons */
+/* the page: row 0 what steers, then the nine buttons, then Save and
+ * Cancel side by side (2026-12-18: the pad's own stick / D-pad moves
+ * between them once it steers, its FIRE presses Save or Cancel) */
 static const int UM_ROWS = 1 + UF_COUNT;
-static const int UM_Y0 = 58, UM_RH = 16;
+static const int UM_SAVE = UM_ROWS, UM_CANCEL = UM_ROWS + 1;
+static const int UM_Y0 = 54, UM_RH = 15;
 
 static void usbmap_value(const UsbProfile &u, int row, char *t, size_t cap) {
     if (row == 0) {
@@ -223,12 +226,30 @@ static void usbmap_row(const UsbProfile &u, int row, bool cur, bool flash_on) {
     tft.print(t);
 }
 
+/* the two buttons at the bottom */
+static void usbmap_buttons(int row) {
+    TFT_eSPI &tft = a8_tft();
+    const int y = UM_Y0 + UM_ROWS * UM_RH + 4;
+    static const char *const T[2] = { "Save", "Cancel" };
+    for (int b = 0; b < 2; b++) {
+        const int x = b ? 172 : 28, w = 120;
+        const bool cur = row == UM_SAVE + b;
+        const uint16_t fg = b ? TFT_RED : TFT_GREEN, bg = cur ? fg : TFT_BLACK;
+        tft.fillRoundRect(x, y, w, 20, 4, bg);
+        tft.drawRoundRect(x, y, w, 20, 4, fg);
+        tft.setTextFont(2);
+        tft.setTextColor(cur ? TFT_BLACK : fg, bg);
+        tft.setCursor(x + (w - tft.textWidth(T[b])) / 2, y + 2);
+        tft.print(T[b]);
+    }
+}
+
 static void usbmap_prompt(const char *t) {
     TFT_eSPI &tft = a8_tft();
-    tft.fillRect(0, 30, 320, 24, TFT_BLACK);
+    tft.fillRect(0, 30, 320, 22, TFT_BLACK);
     tft.setTextFont(2);
     tft.setTextColor(TFT_CYAN, TFT_BLACK);
-    tft.setCursor(12, 34);
+    tft.setCursor(12, 32);
     tft.print(t);
 }
 
@@ -250,8 +271,14 @@ static void usbmap_frame(int pad, uint16_t vid, uint16_t pid) {
     tft.drawFastHLine(0, 25, 320, TFT_DARKGREY);
     tft.setTextFont(1);
     tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
-    tft.setCursor(8, 222);
-    tft.print("Unit: Red skip  Green save  MENU cancel  Up/Down: a row");
+    tft.setCursor(8, 231);
+    tft.print("Unit: Red skip/press  Green save  MENU cancel  Up/Down");
+}
+
+/* a stick's directions past half a side (axes 0, 1: left; 2, 3: right) */
+static uint32_t usbmap_axdirs(int pad, int a) {
+    const int x = usb_pads_axis(pad, a), y = usb_pads_axis(pad, a + 1);
+    return (x < -500 ? A8U_LEFT : 0) | (x > 500 ? A8U_RIGHT : 0) | (y < -500 ? A8U_UP : 0) | (y > 500 ? A8U_DOWN : 0);
 }
 
 void a8_usbmap_screen(void) {
@@ -280,12 +307,13 @@ void a8_usbmap_screen(void) {
         u.dirs = UD_DEFAULT;
         for (int k = 0; k < 4; k++) u.dnum[k] = -1;
     }
+    bool dirs_set = had >= 0;                /* the pad steers this page from then on */
     bool flash[UM_ROWS] = {};
     int row = 0, sub = 0;                    /* sub: Directions by buttons - 1 down, 2 left, 3 right */
-    bool done = false;                       /* past the last row: Green saves */
     usbmap_frame(pad, vid, pid);
     auto rows = [&](bool flash_on) {
-        for (int r = 0; r < UM_ROWS; r++) usbmap_row(u, r, !done && r == row, flash[r] && flash_on);
+        for (int r = 0; r < UM_ROWS; r++) usbmap_row(u, r, r == row, flash[r] && flash_on);
+        usbmap_buttons(row);
     };
     auto prompt = [&]() {
         static const char *const P[UM_ROWS] = { nullptr, "FIRE (the main button)", "Green", "Yellow", "Blue",
@@ -293,7 +321,8 @@ void a8_usbmap_screen(void) {
                                                 "HOME (back to the menu)" };
         static const char *const D[4] = { "UP", "DOWN", "LEFT", "RIGHT" };
         char t[64];
-        if (done) snprintf(t, sizeof(t), "All set? Green: save. Up/Down: change a row.");
+        if (row == UM_SAVE) snprintf(t, sizeof(t), "FIRE: save this pad's buttons");
+        else if (row == UM_CANCEL) snprintf(t, sizeof(t), "FIRE: leave, nothing changed");
         else if (row == 0 && sub == 0) snprintf(t, sizeof(t), "Push UP on the D-pad or stick to steer with");
         else if (row == 0) snprintf(t, sizeof(t), "Press the button for %s", D[sub]);
         else snprintf(t, sizeof(t), "Press %s", P[row]);
@@ -308,34 +337,59 @@ void a8_usbmap_screen(void) {
             for (int d = 0; d < 4; d++)
                 if (u.dnum[d] == k && !(keep_row == 0 && keep_sub == d)) { u.dnum[d] = -1; flash[0] = true; }
     };
-    auto next_row = [&]() {
+    auto next_row = [&]() { sub = 0; row++; };       /* (after HOME: Save) */
+    auto move = [&](int by) {                         /* up / down a row, round */
         sub = 0;
-        if (row < UM_ROWS - 1) row++;
-        else done = true;
+        const int last = UM_SAVE;                     /* (Save and Cancel: one line) */
+        int r = row > UM_SAVE ? UM_SAVE : row;
+        r = (r + by + last + 1) % (last + 1);
+        row = r;
+    };
+    /* the pad steering the page (once it has its directions): its D-pad,
+     * stick or direction buttons as set; its direction buttons then aren't
+     * answers */
+    auto pad_nav = [&](const PadNow &p, uint16_t *nav_buttons) -> uint32_t {
+        *nav_buttons = 0;
+        if (!dirs_set) return 0;
+        switch (u.dirs) {
+        case UD_DPAD:   return p.hat;
+        case UD_LSTICK: return usbmap_axdirs(pad, 0);
+        case UD_RSTICK: return usbmap_axdirs(pad, 2);
+        case UD_BUTTONS: {
+            uint32_t d = 0;
+            for (int k = 0; k < 4; k++)
+                if (u.dnum[k] >= 0) {
+                    *nav_buttons |= (uint16_t)(1u << u.dnum[k]);
+                    if ((p.num >> u.dnum[k]) & 1) d |= USBMAP_DBIT[k];
+                }
+            return d;
+        }
+        default:        return p.hat | usbmap_axdirs(pad, 0);
+        }
     };
     rows(true);
     prompt();
     bool armed = false;                      /* the pad let go since the last answer */
+    bool fire_was = true;
+    uint32_t nav_was = 0xFFFFFFFFu;
     uint8_t unit_was = 0xFF;
     uint32_t blink_at = millis();
     bool blink = true;
+    bool save = false;
     for (;;) {
         a8_input_menu();                     /* (the USB host's task; its beeps) */
         if (!usb_pads_connected(pad)) return;
         const uint8_t unit = usbmap_unit(), press = unit & ~unit_was;
         unit_was = unit;
-        bool changed = false;
+        const int row_was = row;
+        bool changed = false, go = false;    /* go: Save / Cancel pressed */
         if (press & A8M_BACK) { while (usbmap_unit()) delay(10); return; }   /* (nothing kept) */
-        if (press & A8M_GREEN) break;                                        /* save */
-        if (press & (A8M_UP | A8M_DOWN)) {                                   /* another row */
-            if (done) { done = false; }
-            else row = (row + ((press & A8M_UP) ? UM_ROWS - 1 : 1)) % UM_ROWS;
-            sub = 0;
-            changed = true;
-        }
-        if ((press & A8M_OK) && !done) {                                     /* skip: none */
-            if (row == 0) {
-                if (sub == 0) { u.dirs = UD_DEFAULT; next_row(); }
+        if (press & A8M_GREEN) { save = true; break; }
+        if (press & (A8M_UP | A8M_DOWN)) move((press & A8M_UP) ? -1 : 1);
+        if (press & A8M_OK) {
+            if (row >= UM_SAVE) go = true;
+            else if (row == 0) {                                             /* skip: none */
+                if (sub == 0) { u.dirs = UD_DEFAULT; dirs_set = true; next_row(); }
                 else { u.dnum[sub] = -1; if (++sub > 3) next_row(); }
             } else {
                 u.num[row - 1] = -1;
@@ -345,15 +399,31 @@ void a8_usbmap_screen(void) {
             changed = true;
         }
         const PadNow p = usbmap_pad_now(pad);
-        if (usbmap_pad_idle(p)) armed = true;
-        else if (armed && !done) {
+        uint16_t nav_buttons;
+        const uint32_t nav = pad_nav(p, &nav_buttons);
+        const bool fire = u.num[UF_FIRE] >= 0 && ((p.num >> u.num[UF_FIRE]) & 1);
+        if (row != 0) {                                                      /* the pad steers */
+            const uint32_t np = nav & ~nav_was;
+            if (np & A8U_UP) move(-1);
+            else if (np & A8U_DOWN) move(1);
+            else if ((np & (A8U_LEFT | A8U_RIGHT)) && row >= UM_SAVE) row = (np & A8U_LEFT) ? UM_SAVE : UM_CANCEL;
+            if (row >= UM_SAVE && fire && !fire_was) go = true;
+        }
+        nav_was = nav;
+        fire_was = fire;
+        /* an answer: a button (not one that steers), or on Directions the
+         * D-pad / a stick */
+        const uint16_t ans = row == 0 ? p.num : (uint16_t)(p.num & ~nav_buttons);
+        const bool idle = row == 0 ? usbmap_pad_idle(p) : !ans;
+        if (idle) armed = true;
+        else if (armed && row < UM_SAVE && row == row_was) {
             armed = false;
             int k = -1;
-            if (p.num) { k = 0; while (!((p.num >> k) & 1)) k++; }          /* the lowest one held */
+            if (ans) { k = 0; while (!((ans >> k) & 1)) k++; }              /* the lowest one held */
             if (row == 0 && sub == 0) {
-                if (p.hat) { u.dirs = UD_DPAD; flash[0] = false; next_row(); }
-                else if (p.lstick) { u.dirs = UD_LSTICK; flash[0] = false; next_row(); }
-                else if (p.rstick) { u.dirs = UD_RSTICK; flash[0] = false; next_row(); }
+                if (p.hat) { u.dirs = UD_DPAD; dirs_set = true; flash[0] = false; next_row(); }
+                else if (p.lstick) { u.dirs = UD_LSTICK; dirs_set = true; flash[0] = false; next_row(); }
+                else if (p.rstick) { u.dirs = UD_RSTICK; dirs_set = true; flash[0] = false; next_row(); }
                 else if (k >= 0) {                                           /* buttons steer */
                     u.dirs = UD_BUTTONS;
                     for (int d = 1; d < 4; d++) u.dnum[d] = -1;
@@ -365,21 +435,30 @@ void a8_usbmap_screen(void) {
             } else if (row == 0 && k >= 0) {
                 take(k, 0, sub);
                 u.dnum[sub] = (int8_t)k;
-                if (++sub > 3) next_row();
+                if (++sub > 3) { dirs_set = true; next_row(); }
             } else if (row > 0 && k >= 0) {
                 take(k, row, 0);
                 u.num[row - 1] = (int8_t)k;
                 flash[row] = false;
                 next_row();
             }
-            if (k >= 0 || p.hat || p.lstick || p.rstick) { pico_audio_beep(); changed = true; }
+            if (k >= 0 || (row_was == 0 && (p.hat || p.lstick || p.rstick))) { pico_audio_beep(); changed = true; }
+            /* (the press that answered isn't also a move or FIRE on the next row) */
+            nav_was = 0xFFFFFFFFu;
+            fire_was = true;
+        }
+        if (go) {
+            if (row == UM_CANCEL) { while (usbmap_unit()) delay(10); return; }
+            save = true;
+            break;
         }
         bool any_flash = false;
         for (bool f : flash) any_flash = any_flash || f;
         if (any_flash && millis() - blink_at >= 300) { blink_at = millis(); blink = !blink; changed = true; }
-        if (changed) { rows(blink); prompt(); }
+        if (changed || row != row_was) { rows(blink); prompt(); }
         delay(10);
     }
+    if (!save) return;
     int i = usbmap_find(vid, pid);
     if (i < 0 && usbmap_n < USBMAP_MAX) i = usbmap_n++;
     if (i < 0) i = USBMAP_MAX - 1;                       /* (full: the last one goes) */
@@ -388,5 +467,7 @@ void a8_usbmap_screen(void) {
     usbmap_prompt(saved ? "Saved on the SD card: /USBPADS.TXT" : "No SD card: kept until power-off.");
     for (uint32_t t0 = millis(); millis() - t0 < 1500; ) { a8_input_menu(); delay(10); }
     while (usbmap_unit()) delay(10);
+    /* (the pad let go too: its FIRE isn't a press in the menu it returns to) */
+    for (uint32_t t0 = millis(); !usbmap_pad_idle(usbmap_pad_now(pad)) && millis() - t0 < 2000; ) { a8_input_menu(); delay(10); }
 }
 #endif

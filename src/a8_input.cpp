@@ -1403,10 +1403,20 @@ static uint8_t menu_usb(uint8_t b) {
     /* the pad's A: OK; B and the keyboard's Esc / Backspace: back; X: Game
      * Settings (Green on the other devices); Enter: OK */
     /* (player 2's pad too: D-pad / stick, A, B, X, Start as player 1's) */
-    const uint32_t u2 = padb(1) | usbmap_stick_dirs(1);
+    /* (a pad with a profile, 2026-12-18: its FIRE - B's slot, the game's
+     * fire - is OK here, not back, and its Green Green; HOME (MENU) backs
+     * out. Before, FIRE did what HOME does.) */
+    auto menu_bits = [](int n, uint32_t v) -> uint32_t {
+        if (!usbmap_of(n)) return v;
+        uint32_t o = v & ~(A8U_A | A8U_B | A8U_X);
+        if (v & A8U_B) o |= A8U_A;
+        if (v & A8U_A) o |= A8U_X;
+        return o;
+    };
+    const uint32_t u2 = menu_bits(1, padb(1)) | usbmap_stick_dirs(1);
     /* (the pads' own buttons: the keyboard's fire keys share B's slot, and
      * Alt shouldn't be "back" here - the keyboard has Enter and Esc) */
-    const uint32_t u = padb(0) | (u2 & ~(A8U_START | A8U_SELECT));
+    const uint32_t u = menu_bits(0, padb(0)) | (u2 & ~(A8U_START | A8U_SELECT));
     if (u2 & A8U_UP)    b |= A8M_UP;
     if (u2 & A8U_DOWN)  b |= A8M_DOWN;
     if (u2 & A8U_LEFT)  b |= A8M_LEFT;
