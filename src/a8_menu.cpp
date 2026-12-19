@@ -1029,8 +1029,37 @@ const char *a8_menu_pick(void) {
                 }
                 if (menu_standalone && idx == found + SYS_ROWS) {   /* Update firmware: asked first */
                     if (ask_update()) {
+                        /* the screen it stays on: the chip stops in the boot
+                         * ROM (the LCD keeps the picture; HDMI stops) */
+                        TFT_eSPI &tft = a8_tft();
+                        tft.fillScreen(COL_BG);
+                        tft.setTextWrap(false);
+#ifdef PICO_TINY_SCREEN
+                        tft.setTextFont(FONT);
+                        tft.setTextColor(COL_TITLE, COL_BG);
+                        tft.setCursor(TEXT_X, 4);  tft.print("SYSTEM UPDATE");
+                        tft.setTextColor(COL_TEXT, COL_BG);
+                        tft.setCursor(TEXT_X, 24); tft.print("A USB drive is on");
+                        tft.setCursor(TEXT_X, 34); tft.print("your computer: copy");
+                        tft.setCursor(TEXT_X, 44); tft.print("the .uf2 onto it.");
+                        tft.setTextColor(COL_HINT, COL_BG);
+                        tft.setCursor(TEXT_X, 64); tft.print("It restarts itself.");
+#else
+                        tft.setTextFont(2);
+                        tft.setTextSize(2);                /* (fonts 1 and 2 only: 2 doubled) */
+                        tft.setTextColor(COL_TITLE, COL_BG);
+                        tft.setCursor(20, 36); tft.print("System Update");
+                        tft.setTextSize(1);
+                        tft.setTextColor(COL_TEXT, COL_BG);
+                        tft.setCursor(20, 90);  tft.print("Check your computer for a new USB drive");
+                        tft.setCursor(20, 110); tft.print("(RP2350) and copy your firmware update");
+                        tft.setCursor(20, 130); tft.print("file (.uf2) onto it.");
+                        tft.setTextColor(COL_HINT, COL_BG);
+                        tft.setCursor(20, 170); tft.print("The unit restarts by itself once it's copied.");
+                        tft.setCursor(20, 190); tft.print("To cancel: power it off and on.");
+#endif
                         Serial.println("[menu] update firmware: BOOTSEL");
-                        delay(20);
+                        delay(300);                        /* (the screens show it first) */
                         rp2040.rebootToBootloader();
                     }
                     draw_frame();
