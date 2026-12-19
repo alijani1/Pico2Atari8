@@ -183,6 +183,10 @@ static PadNow usbmap_pad_now(int pad) {
 }
 static bool usbmap_pad_idle(const PadNow &p) { return !p.num && !p.hat && !p.lstick && !p.rstick; }
 
+/* (the face buttons by where they sit, as on the unit - 2026-12-18: the
+ * letters differ by maker - Xbox A south, Nintendo A east, PlayStation
+ * none - so Red / FIRE east, Green south, Yellow north, Blue west; the
+ * menus then OK on the right one, back on the bottom one) */
 /* the page: row 0 what steers, then the nine buttons, then Save and
  * Cancel side by side (2026-12-18: the pad's own stick / D-pad moves
  * between them once it steers, its FIRE presses Save or Cancel) */
@@ -208,7 +212,7 @@ static void usbmap_value(const UsbProfile &u, int row, char *t, size_t cap) {
 }
 
 static void usbmap_row(const UsbProfile &u, int row, bool cur, bool flash_on) {
-    static const char *const LABEL[UM_ROWS] = { "Directions", "FIRE", "Green", "Yellow", "Blue", "Left shoulder",
+    static const char *const LABEL[UM_ROWS] = { "Directions", "FIRE / Red  (E)", "Green  (S)", "Yellow  (N)", "Blue  (W)", "Left shoulder",
                                                 "Right shoulder", "SELECT", "START", "HOME (menu)" };
     TFT_eSPI &tft = a8_tft();
     const int y = UM_Y0 + row * UM_RH;
@@ -316,7 +320,8 @@ void a8_usbmap_screen(void) {
         usbmap_buttons(row);
     };
     auto prompt = [&]() {
-        static const char *const P[UM_ROWS] = { nullptr, "FIRE (the main button)", "Green", "Yellow", "Blue",
+        static const char *const P[UM_ROWS] = { nullptr, "FIRE: the right (east) button", "Green: the bottom (south) button",
+                                                "Yellow: the top (north) button", "Blue: the left (west) button",
                                                 "the left shoulder", "the right shoulder", "SELECT", "START",
                                                 "HOME (back to the menu)" };
         static const char *const D[4] = { "UP", "DOWN", "LEFT", "RIGHT" };
