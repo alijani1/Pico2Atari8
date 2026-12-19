@@ -1427,7 +1427,6 @@ static uint8_t menu_usb(uint8_t b) {
     if (((u & A8U_B) && !(u & A8U_A)) || k_back) { b &= ~A8M_OK; b |= A8M_BACK; }
     if (u & A8U_X) b |= A8M_GREEN;
     if (usb_pads_keyboard() && (usb_kbd_has(0x28) || usb_kbd_has(0x58))) b |= A8M_OK;
-    if (usbmap_back_held(0) || usbmap_back_held(1)) { b &= ~A8M_OK; b |= A8M_BACK; }   /* its Back (menus) */
     return b;
 }
 #endif
