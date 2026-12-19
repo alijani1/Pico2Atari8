@@ -75,6 +75,10 @@ static const char *const SLOT_NAMES[A8_GB_COUNT] = { "Red", "Green", "Yellow", "
 /* the USB pad's buttons (A also the Fruit Jam's button 1) */
 static const char *const SLOT_NAMES[A8_GB_COUNT] = { "Pad B / Button 1", "Pad A", "Pad X", "Click",
                                                      "Pad L", "Pad R", "Pad Y" };
+#elif defined(A8_GREEN_FIRE)
+/* (the first slot the Green button, the second Red: a8_input.h) */
+static const char *const SLOT_NAMES[A8_GB_COUNT] = { "Green", "Red", "Yellow", "Thumbstick click",
+                                                     "Left side button", "Right side button", "Blue" };
 #else
 static const char *const SLOT_NAMES[A8_GB_COUNT] = { "Red", "Green", "Yellow", "Thumbstick click",
                                                      "Left side button", "Right side button", "Blue" };
@@ -135,7 +139,11 @@ static void action_name(uint8_t a, char *buf, size_t cap) {
     case A8_ACT_START:    snprintf(buf, cap, "%s", g2600 ? "RESET" : "START"); return;
     case A8_ACT_SELECT:   snprintf(buf, cap, "SELECT"); return;
     case A8_ACT_OPTION:   snprintf(buf, cap, "OPTION"); return;
-    case A8_ACT_KEYBOARD: snprintf(buf, cap, "Keyboard"); return;
+#ifdef PICO_TINY_SCREEN
+    case A8_ACT_KEYBOARD: snprintf(buf, cap, "Onscreen kbd"); return;
+#else
+    case A8_ACT_KEYBOARD: snprintf(buf, cap, "Onscreen keyboard"); return;   /* (was "Keyboard", 2026-12-19) */
+#endif
     case A8_ACT_SCALE:    snprintf(buf, cap, "Next scale"); return;
     case A8_ACT_J2_UP:    snprintf(buf, cap, "Stick 2 Up"); return;
     case A8_ACT_J2_DOWN:  snprintf(buf, cap, "Stick 2 Down"); return;

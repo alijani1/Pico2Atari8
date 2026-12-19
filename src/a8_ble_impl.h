@@ -54,6 +54,7 @@ static struct {
     uint32_t peri_hz;                      /* clk_peri the UART was set up at */
     uint32_t status_ms;                    /* last POWER_STATUS (0: none yet) */
     uint8_t fw_major, fw_minor;
+    uint8_t pflags, batt_pct;              /* POWER_STATUS: USB / charging / done / no battery, its % (the menus' status bar) */
     uint8_t cflags;                        /* CENTRAL_FLAG_* */
     uint32_t central_sent_ms, keepalive_ms;
     BleBond bond[InputFrame::MAX_CENTRAL_BONDS];
@@ -67,6 +68,7 @@ static struct {
         uint32_t since;
         uint8_t rep[InputFrame::PAD_REPORT_MAX];
         int8_t rep_next;                   /* the next chunk expected, -1 none */
+        uint8_t batt;                      /* its battery 0-100, 0xFF not known (PAD_BATTERY, bridge 1.37) */
     } slot[InputFrame::MAX_CENTRAL_PADS];
 } ble;
 /* The report map being received: one buffer for both slots (only needed
@@ -155,6 +157,7 @@ static void ble_unmount(int s) {
     if (ble_map_slot == s) ble_map_release();
     if (ble.slot[s].mounted) usb_pads_ext_umount(BLE_PAD0 + s);
     ble.slot[s].mounted = false;
+    ble.slot[s].batt = 0xFF;
     ble.slot[s].expecting = false;
     ble.slot[s].rep_next = -1;
 }
@@ -177,6 +180,8 @@ static void ble_frame(const InputFrame &f) {
         if (!ble.status_ms) ble.status_ms = 1;
         ble.fw_major = f.get_fw_major();
         ble.fw_minor = f.get_fw_minor();
+        ble.pflags = f.get_power_flags();
+        ble.batt_pct = f.get_battery_pct();
         const uint8_t old = ble.cflags;
         ble.cflags = f.get_central_flags();
         if (!was) Serial.printf("[ble] bridge %u.%02u%s%c", ble.fw_major, ble.fw_minor,
@@ -261,6 +266,9 @@ static void ble_frame(const InputFrame &f) {
 #endif
             break;
 #if XL_DEBUG_UART
+        case InputFrame::PAD_BATTERY:        /* (bridge 1.37: a pad's Battery Service level) */
+            if (f.data2 < InputFrame::MAX_CENTRAL_PADS) ble.slot[f.data2].batt = f.data3;
+            break;
         case InputFrame::PAD_LOG: {          /* the C3's log (bridge 1.33+), a line at a time (debug builds) */
             static char line[100];
             static int n = 0;
@@ -298,6 +306,10 @@ static void ble_frame(const InputFrame &f) {
         sl.expecting = false;
         sl.mounted = usb_pads_ext_mount(BLE_PAD0 + s, sl.vid, sl.pid, ble_map, sl.map_len);
         if (sl.mounted) ble_mounted_last = (int8_t)s;
+#ifdef PICO_XL
+        xl_dbg("[ble] pad %d %04x:%04x map %u bytes: %s, report ID %d\r\n", s + 1, sl.vid, sl.pid, sl.map_len,
+               sl.mounted ? "mounted" : "not a pad", usb_pads_ext_report_id(BLE_PAD0 + s));
+#endif
         /* its second pad, if it has one, as the other BT pad - the other
          * slot free (no pad in it, none coming) */
         const int o = 1 - s;

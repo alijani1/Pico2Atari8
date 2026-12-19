@@ -257,7 +257,8 @@ static void fruitjam_apply(bool saved) {
 #endif
 
 static void save(void);
-static bool bt_multi = true;                         /* Two-pad BT devices: both (a8_settings.h) */
+static bool bt_multi = true;
+static bool menu_music = true;                       /* Settings > Menu music */                         /* Two-pad BT devices: both (a8_settings.h) */
 bool a8_settings_bt_multi(void) { return bt_multi; }
 void a8_settings_set_bt_multi(bool on) {
     if (on == bt_multi) return;
@@ -290,6 +291,11 @@ void a8_settings_load(void) {
          * players take 0..5: an older build reads it as none saved) */
         if (m.magic == MORE_MAGIC && m.check == more_check(m)) {
             bt_multi = !(m.spare[6] & 0x08);
+            /* (Menu music off: bit 7 - BT 2's nibble the same way) */
+            menu_music = !(m.spare[6] & 0x80);
+            pico_audio_menu_music_set(menu_music);
+            const int v2 = (m.spare[6] >> 4) & 0x07;
+            if (v2 && v2 <= 5) a8_settings_set_player(A8_SRC_BT2, v2 - 2);
             const int v = m.spare[6] & 0x07;
             if (v && v <= 5) a8_settings_set_player(A8_SRC_BT1, v - 2);
         }
@@ -362,6 +368,7 @@ static void save(void) {
     for (int i = 0; i < A8_SRC_BT1; i++) m.spare[1 + i] = (uint8_t)(a8_settings_player(i) + 2);   /* Players */
     m.spare[6] = (uint8_t)((a8_settings_player(A8_SRC_BT1) + 2) | ((a8_settings_player(A8_SRC_BT2) + 2) << 4));
     if (!bt_multi) m.spare[6] |= 0x08;                 /* Two-pad BT devices: off */
+    if (!menu_music) m.spare[6] |= 0x80;               /* Menu music: off */
     m.check = more_check(m);
     memcpy(sector + MORE_AT, &m, sizeof(m));
     /* the saved records, but the current game's as it is now (at the end:
@@ -746,17 +753,23 @@ void a8_settings_save_game(void) {
 
 /* The rows, in the order shown; which there are depends on the device. */
 enum { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_MACHINE, ROW_TV, ROW_PADDLES, ROW_SCALE, ROW_TEST, ROW_BACK,
-       ROW_SOUND, ROW_SCREEN, ROW_GAMESCR, ROW_PLAYERS, ROW_CONTROLLERS };
+       ROW_SOUND, ROW_SCREEN, ROW_GAMESCR, ROW_PLAYERS, ROW_CONTROLLERS, ROW_MUSIC };
 #if defined(PICO_XL)
 /* (the Fruit Jam's, and Paddle sensitivity: the XL has paddle ports) */
 /* (Players, 2026-12-18: which player each controller is - its own page) */
 /* (Controllers, 2026-12-19: pairing, the pads' buttons and Controller test
  * on a page of their own - Players only who plays which) */
-static const int ROW_LIST[] = { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_SOUND, ROW_GAMESCR, ROW_SCREEN,
+/* (Menu music, 2026-12-19: on / off) */
+static const int ROW_LIST[] = { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_MUSIC, ROW_SOUND, ROW_GAMESCR, ROW_SCREEN,
                                 ROW_SCALE, ROW_MACHINE, ROW_TV, ROW_PADDLES, ROW_PLAYERS, ROW_CONTROLLERS, ROW_BACK };
 #elif defined(PICO_FRUITJAM) && defined(A8_HDMI)
+#ifdef A8_MENU_MUSIC
+static const int ROW_LIST[] = { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_MUSIC, ROW_SOUND, ROW_SCREEN, ROW_SCALE,
+                                ROW_MACHINE, ROW_TV, ROW_TEST, ROW_BACK };
+#else
 static const int ROW_LIST[] = { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_SOUND, ROW_SCREEN, ROW_SCALE,
                                 ROW_MACHINE, ROW_TV, ROW_TEST, ROW_BACK };
+#endif
 #elif defined(PICO_FRUITJAM)
 static const int ROW_LIST[] = { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_SOUND, ROW_MACHINE, ROW_TV, ROW_SCALE,
                                 ROW_TEST, ROW_BACK };
@@ -776,18 +789,19 @@ static const int ROWS = sizeof(ROW_LIST) / sizeof(ROW_LIST[0]);
  * short enough to leave room for the value (26 characters a row). */
 static const char *const NAMES[] = { "Keyboard", "FPS display", "Volume", "Machine", "TV system",
                                      "Paddles", "Scale", "Controller test", "Back", "Sound", "Screen", "Game scr.",
-                                     "Players", "Controllers" };
+                                     "Players", "Controllers", "Music" };
 static const int ROW_H = 10, LIST_Y = 10, SHOWN = 7, PANEL_W = 160, FONT = 1, TEXT_X = 2;
 #else
-static const char *const NAMES[] = { "Keyboard", "FPS display", "Volume", "Default machine", "TV system",
+static const char *const NAMES[] = { "Onscreen keyboard", "FPS display", "Volume", "Default machine", "TV system",
                                      "Paddle sensitivity", "Scale", "Controller test", "Back",
                                      "Sound output", "Screen mode", "Game screen", "Player gamepad assignment",
-                                     "Controllers" };
+                                     "Controllers", "Menu music" };
 #if defined(PICO_XL)
 /* (13 rows from 28, 15 px: to 223, the footer under them; 12 of 16 px from 32 until Players) */
-static const int ROW_H = 15, LIST_Y = 28, SHOWN = ROWS, PANEL_W = 320, FONT = 2, TEXT_X = 16;   /* (12 rows, to 224; was 17: 11 rows) */
+/* (14 rows of 14 px with Menu music: to 224, the footer to 240) */
+static const int ROW_H = 14, LIST_Y = 28, SHOWN = ROWS, PANEL_W = 320, FONT = 2, TEXT_X = 16;   /* (12 rows, to 224; was 17: 11 rows) */
 #elif defined(PICO_FRUITJAM) && defined(A8_HDMI)
-static const int ROW_H = 18, LIST_Y = 32, SHOWN = ROWS, PANEL_W = 320, FONT = 2, TEXT_X = 16;   /* (10 rows) */
+static const int ROW_H = 17, LIST_Y = 32, SHOWN = ROWS, PANEL_W = 320, FONT = 2, TEXT_X = 16;   /* (11 rows with Menu music: to 219; 10 of 18 px) */
 #else
 static const int ROW_H = 20, LIST_Y = 34, SHOWN = ROWS, PANEL_W = 320, FONT = 2, TEXT_X = 16;   /* (22: 8 rows; 9 with Scale) */
 #endif
@@ -817,6 +831,7 @@ static void value_text(int row, char *buf, size_t cap) {
     case ROW_SCALE:    snprintf(buf, cap, "%s", SCALE_NAMES[a8_settings.scale]); break;
     case ROW_SOUND:    snprintf(buf, cap, "%s", a8_settings_sound_name(a8_settings.sound_out)); break;
     case ROW_GAMESCR:  snprintf(buf, cap, "%s", GAMESCR_NAMES[a8_settings.game_screen]); break;
+    case ROW_MUSIC:    snprintf(buf, cap, "%s", menu_music ? "On" : "Off"); break;
     case ROW_PLAYERS: {                      /* "as it comes", or "Custom" */
         bool same = true;
         for (int i = 0; i < A8_SRCS; i++) same = same && a8_settings_player(i) == a8_settings_player_default(i);
@@ -839,7 +854,7 @@ static void draw_row(int i, bool sel) {
     uint16_t bg = sel ? COL_SEL_BG : COL_BG;
     tft.fillRect(0, y, PANEL_W, ROW_H, bg);
     tft.setTextFont(FONT);
-    tft.setTextColor(COL_TEXT, bg);
+    tft.setTextColor(COL_TEXT);   /* (no text background: the 14 px rows were shorter than font 2's 16 px cell, 2026-12-19) */
     tft.setCursor(TEXT_X, y + (FONT == 1 ? 1 : (ROW_H - 16) / 2 + 1));   /* (20 px rows: 3) */
     tft.print(NAMES[row]);
     char v[24];
@@ -849,7 +864,7 @@ static void draw_row(int i, bool sel) {
 #ifdef A8_HDMI
         if (row == ROW_SCREEN && pend_mode != a8_display_hdmi_mode()) c = COL_PENDING;   /* selected too */
 #endif
-        tft.setTextColor(c, bg);
+        tft.setTextColor(c);
         tft.setCursor(PANEL_W - TEXT_X - tft.textWidth(v), y + (FONT == 1 ? 1 : (ROW_H - 16) / 2 + 1));
         tft.print(v);
     }
@@ -981,6 +996,7 @@ static bool change(int row, int dir) {
     switch (row) {
     case ROW_KEYBOARD: a8_settings.keyboard = (a8_settings.keyboard + dir + A8_KBD_MODES) % A8_KBD_MODES; return true;
     case ROW_FPS:      a8_settings.fps = !a8_settings.fps; return true;
+    case ROW_MUSIC:    menu_music = !menu_music; pico_audio_menu_music_set(menu_music); return true;
     case ROW_MACHINE:  a8_settings.machine_800 = !a8_settings.machine_800; return true;
     case ROW_TV:       a8_settings.pal = !a8_settings.pal; return true;
     case ROW_SCALE:    a8_settings.scale = (a8_settings.scale + dir + A8_SCREEN_SCALES) % A8_SCREEN_SCALES; return true;
@@ -1101,7 +1117,7 @@ void a8_settings_screen(void) {
  * comes as. The Joy-Con (and the unit's buttons) always someone's; a port
  * or a USB pad may be no one's. */
 void a8_settings_players_screen(void) {
-    static const char *const SRC_NAMES[A8_SRCS] = { "Port 1", "Port 2", "Joy-Con + buttons", "USB pad 1", "USB pad 2",
+    static const char *const SRC_NAMES[A8_SRCS] = { "Port 1", "Port 2", "Thumbstick + buttons", "USB pad 1", "USB pad 2",
                                                     "BT pad 1", "BT pad 2" };
     /* (the BT pads, and their Bluetooth pads page - a8_ble.h - where
      * there's the ESP32-C3: A8_BLE) */
@@ -1131,7 +1147,7 @@ void a8_settings_players_screen(void) {
         const uint16_t bg = sel ? COL_SEL_BG : COL_BG;
         tft.fillRect(0, y, w, rh, bg);
         tft.setTextFont(font);
-        tft.setTextColor(COL_TEXT, bg);
+        tft.setTextColor(COL_TEXT);
         tft.setCursor(tx, y + (font == 1 ? 1 : (rh - 16) / 2 + 1));
         if (i == BACK) { tft.print("Back"); return; }
         if (i == SETUP) { tft.print("Set up a USB / BT pad's buttons"); return; }
@@ -1139,7 +1155,7 @@ void a8_settings_players_screen(void) {
         tft.print(SRC_NAMES[i]);
         const int p = a8_settings_player(i);
         const char *v = P_NAMES[p + 1];
-        tft.setTextColor(sel ? COL_TEXT : p == a8_settings_player_default(i) ? TFT_GREEN : COL_VALUE, bg);
+        tft.setTextColor(sel ? COL_TEXT : p == a8_settings_player_default(i) ? TFT_GREEN : COL_VALUE);
         tft.setCursor(w - tx - tft.textWidth(v), y + (font == 1 ? 1 : (rh - 16) / 2 + 1));
         tft.print(v);
     };
@@ -1245,11 +1261,11 @@ static int list_page(const char *title, int n, int sel, void (*text)(int i, char
         }
         tft.fillRect(0, y, w, rh, bg);
         tft.setTextFont(font);
-        tft.setTextColor(COL_TEXT, bg);
+        tft.setTextColor(COL_TEXT);
         tft.setCursor(tx, y + (font == 1 ? 1 : (rh - 16) / 2 + 1));
         tft.print(nm);
         if (v[0]) {
-            tft.setTextColor(on ? COL_TEXT : c, bg);
+            tft.setTextColor(on ? COL_TEXT : c);
             tft.setCursor(w - tx - tft.textWidth(v), y + (font == 1 ? 1 : (rh - 16) / 2 + 1));
             tft.print(v);
         }
@@ -1331,13 +1347,14 @@ static void ct_text(int i, char *name, char *value, uint16_t *col) {
 
 void a8_settings_controllers_screen(void) {
     ct_n = 0;
+    /* (Set up a pad's buttons first, 2026-12-19) */
+#ifdef A8_USBMAP
+    ct_rows[ct_n++] = CT_SETUP;
+#endif
 #ifdef A8_BLE
     ct_rows[ct_n++] = CT_PAIR;
     ct_rows[ct_n++] = CT_PAIRED;
     ct_rows[ct_n++] = CT_MULTI;
-#endif
-#ifdef A8_USBMAP
-    ct_rows[ct_n++] = CT_SETUP;
 #endif
     ct_rows[ct_n++] = CT_TEST;
     ct_rows[ct_n++] = CT_BACK;
@@ -1357,7 +1374,11 @@ void a8_settings_controllers_screen(void) {
             int p = 0;
             for (;;) {
                 p = list_page("SET UP A PAD'S BUTTONS", pads_n() + 1, p, pads_text,
+#ifdef A8_GREEN_FIRE
+                              "Its buttons by where they sit: FIRE, Red, Yellow,",
+#else
                               "Its buttons by where they sit: FIRE, Green, Yellow,",
+#endif
                               "Blue, shoulders, SELECT, START, HOME, what steers.");
                 if (p < 0 || p == pads_n()) break;
                 a8_usbmap_screen_pad(p);      /* (none if it isn't connected) */
@@ -1369,4 +1390,117 @@ void a8_settings_controllers_screen(void) {
         default: break;
         }
     }
+}
+
+/* ---- Settings as the game list's gear tab (2026-12-19) -------------------
+ * The rows as on the Settings screen, less Back; a8_settings.h. */
+static int tab_list[24], tab_n = -1;
+static bool tab_dirty = false;
+static void tab_init(void) {
+    if (tab_n >= 0) return;
+    tab_n = 0;
+#ifdef A8_HDMI
+    pend_mode = a8_display_hdmi_mode();      /* (Screen mode shows the one in use) */
+#endif
+    for (int i = 0; i < ROWS && tab_n < 24; i++)
+        if (ROW_LIST[i] != ROW_BACK) tab_list[tab_n++] = ROW_LIST[i];
+}
+static bool tab_page(int row) { return row == ROW_PLAYERS || row == ROW_TEST || row == ROW_CONTROLLERS; }
+int a8_settings_tab_rows(void) { tab_init(); return tab_n; }
+
+void a8_settings_tab_draw_row(int i, int x, int y, int w, int h, int font, bool sel, bool editing) {
+    tab_init();
+    if (i < 0 || i >= tab_n) return;
+    const int row = tab_list[i];
+    TFT_eSPI &tft = a8_tft();
+    const uint16_t bg = sel ? COL_SEL_BG : COL_BG;
+    const int ty = y + (font == 1 ? 1 : (h - 16) / 2 + 1);
+    tft.setTextFont(font);
+    tft.setTextColor(sel ? COL_TEXT : 0x07FF);
+    tft.setCursor(x, ty);
+    tft.print(NAMES[row]);
+    char v[28];
+    value_text(row, v, sizeof(v));
+    if (!v[0]) return;
+    uint16_t c = sel ? COL_TEXT : COL_VALUE;
+#ifdef A8_HDMI
+    if (row == ROW_SCREEN && pend_mode != a8_display_hdmi_mode()) c = COL_PENDING;
+#endif
+    if (editing) {                           /* being changed: lit, < > round it */
+        char e[32];
+        snprintf(e, sizeof(e), "< %s >", v);
+        const int vw = tft.textWidth(e) + 6;
+        tft.fillRect(w - x - vw + 3, y, vw, h, COL_TITLE);
+        tft.setTextColor(TFT_BLACK, COL_TITLE);
+        tft.setCursor(w - x - vw + 6, ty);
+        tft.print(e);
+        return;
+    }
+    tft.setTextColor(c);
+    tft.setCursor(w - x - tft.textWidth(v), ty);
+    tft.print(v);
+}
+
+int a8_settings_tab_ok(int i) {
+    tab_init();
+    if (i < 0 || i >= tab_n) return 0;
+    const int row = tab_list[i];
+    if (!tab_page(row)) {
+#ifdef A8_HDMI
+        pend_mode = a8_display_hdmi_mode();
+#endif
+        return 1;
+    }
+    while (a8_input_menu() & A8M_OK) delay(10);
+    if (row == ROW_PLAYERS) {
+        int8_t was[A8_SRCS];
+        bool changed = false;
+        for (int k = 0; k < A8_SRCS; k++) was[k] = (int8_t)a8_settings_player(k);
+        a8_settings_players_screen();
+        for (int k = 0; k < A8_SRCS; k++) if (was[k] != a8_settings_player(k)) changed = true;
+        if (changed) save();
+    } else if (row == ROW_TEST) {
+        a8_ctltest_screen();
+    } else {
+        a8_settings_controllers_screen();
+    }
+    return 2;
+}
+
+void a8_settings_tab_change(int i, int dir) {
+    tab_init();
+    if (i < 0 || i >= tab_n) return;
+    if (change(tab_list[i], dir)) tab_dirty = true;
+}
+
+void a8_settings_tab_done(int i, bool fire) {
+    tab_init();
+    if (i >= 0 && i < tab_n) {
+#ifdef A8_HDMI
+        if (tab_list[i] == ROW_SCREEN) {
+            if (fire && try_screen_mode()) tab_dirty = true;
+            pend_mode = a8_display_hdmi_mode();
+        }
+#else
+        (void)fire;
+#endif
+    }
+    if (tab_dirty) { save(); tab_dirty = false; }
+}
+
+const char *a8_settings_tab_hint(int i, bool editing) {
+    tab_init();
+    const int row = i >= 0 && i < tab_n ? tab_list[i] : ROW_BACK;
+#ifdef PICO_TINY_SCREEN
+    if (editing) return row == ROW_SCREEN ? "<>:pick Red:try" : "<>:change Red:done";
+    return tab_page(row) ? "Red:open" : "Red:change";
+#else
+    if (editing) {
+#ifdef A8_HDMI
+        if (row == ROW_SCREEN) return "LEFT / RIGHT: pick a mode    FIRE: try it";
+#endif
+        return "LEFT / RIGHT: change    FIRE: done";
+    }
+    return tab_page(row) ? "FIRE: open    < >: tab" : "FIRE: change    < >: tab";
+#endif
 }

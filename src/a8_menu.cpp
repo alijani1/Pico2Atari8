@@ -353,6 +353,8 @@ static int by_name(const void *a, const void *b) {
 static const int ROW_H = 10, LIST_Y = 11, ROWS = 6, PANEL_W = 160, FONT = 1, TEXT_X = 2;
 #else
 static const int ROW_H = 18, LIST_Y = 30, ROWS = 10, PANEL_W = 320, FONT = 2, TEXT_X = 12;
+/* (the hint, then the status bar under it - 2026-12-19: the hint was at 222) */
+static const int HINT_Y = 211, STATUS_Y = 229;
 #endif
 static const uint16_t COL_BG = TFT_BLACK, COL_TEXT = TFT_WHITE, COL_SEL_BG = 0x2A69,
                       COL_TITLE = 0xFD20, COL_HINT = TFT_DARKGREY;
@@ -381,6 +383,13 @@ static const int SYS_ROWS = 2;                 /* Settings, ROM Drive (USB) */
  * found + 2, its name row_name's.) */
 static bool menu_standalone = false;           /* (a8_menu_pick: at its start) */
 static int sys_rows(void) { return menu_standalone ? SYS_ROWS + 1 : SYS_ROWS; }
+/* (2026-12-19: the gear tab is Settings' own rows - a8_settings_tab_* -
+ * then the ROM drive (and Update firmware); the "Settings" row is gone.
+ * A settings row's list index: SET_BASE() + its row. set_edit: its value
+ * being changed - LEFT / RIGHT change it, not the tab) */
+static int set_n = 0;
+static bool set_edit = false;
+static int SET_BASE(void) { return found + SYS_ROWS + 2; }
 static const char *const UPDATE_NAME = "Update firmware";
 #ifdef PICO_TINY_SCREEN
 static const char *const TAB_TITLES[TABS] = { "ALL GAMES", "ATARI 800", "ATARI 5200", "ATARI 2600", "FAVORITES",
@@ -413,7 +422,7 @@ static void count_tabs(void) {
         if (games[i].fav) tab_count[TAB_FAV]++;
     }
     tab_count[TAB_ALL] = found;
-    tab_count[TAB_SYS] = sys_rows();
+    tab_count[TAB_SYS] = set_n + sys_rows() - 1;   /* (Settings' rows, the drive, Update) */
 }
 /* A tab's chip is shown: All with games, the gear always, Favorites with
  * one, a machine's with its games when two machines or more have some
@@ -445,7 +454,7 @@ static int view_n(void) { return tab_count[tab]; }
 /* The list index (games[]) of the tab's row pos (Settings, the drive:
  * found, found + 1 - kept after the games). */
 static int view_at(int pos) {
-    if (tab == TAB_SYS) return found + pos;
+    if (tab == TAB_SYS) return pos < set_n ? SET_BASE() + pos : found + 1 + (pos - set_n);
     const int n = tab_count[tab];
     if (pos >= n) return found + SYS_ROWS + 1; /* (not a row) */
     if (tab == TAB_ALL) return pos;
@@ -455,7 +464,10 @@ static int view_at(int pos) {
 }
 /* The tab's row showing list index idx, or -1. */
 static int view_pos(int idx) {
-    if (idx >= found) return tab == TAB_SYS ? idx - found : -1;
+    if (idx >= found) {
+        if (tab != TAB_SYS || idx == found) return -1;     /* (the Settings row: not shown) */
+        return idx >= SET_BASE() ? idx - SET_BASE() : set_n + (idx - found - 1);
+    }
     if (tab == TAB_SYS) return -1;
     if (tab == TAB_ALL) return idx;
     if (!in_tab(idx, tab)) return -1;
@@ -550,6 +562,25 @@ static void draw_hint(int pos) {
     const int idx = view_at(pos);
     const bool game = idx < found, eight = game && tab_of(idx) == TAB_800;
     const char *&shown = hint_shown;
+    if (tab == TAB_SYS && idx >= SET_BASE()) {     /* a Settings row: its own */
+        const char *t = a8_settings_tab_hint(idx - SET_BASE(), set_edit);
+        if (t == shown) return;
+        shown = t;
+        TFT_eSPI &tft = a8_tft();
+#ifdef PICO_TINY_SCREEN
+        tft.fillRect(0, 72, PANEL_W, 8, COL_BG);
+        tft.setTextFont(FONT);
+        tft.setTextColor(COL_HINT, COL_BG);
+        tft.setCursor(TEXT_X, 72);
+#else
+        tft.fillRect(0, HINT_Y - 1, PANEL_W, 18, COL_BG);
+        tft.setTextFont(2);
+        tft.setTextColor(COL_HINT, COL_BG);
+        tft.setCursor(8, HINT_Y);
+#endif
+        tft.print(t);
+        return;
+    }
 #ifdef PICO_TINY_SCREEN
     const char *t = eight ? (a8_settings.machine_800 ? "Red:play White:800XL" : "Red:play White:400/800")
                           : game ? "Red:play" : "Red:open";
@@ -561,6 +592,12 @@ static void draw_hint(int pos) {
     tft.setTextColor(COL_HINT, COL_BG);
     tft.setCursor(TEXT_X, 72);
     tft.print(t);
+#elif defined(A8_GREEN_FIRE)
+    /* (the Duo XL: Game Settings on its Red - the second slot, a8_input.h) */
+    const char *t = eight ? (a8_settings.machine_800 ? "FIRE: play   SELECT: 800XL   RED: settings"
+                                                     : "FIRE: play   SELECT: 400/800   RED: settings")
+                  : game ? "FIRE: play   RED: settings   < >: tab"
+                  : (found ? "FIRE: open   < >: tab" : "FIRE: open");
 #else
     const char *t = eight ? (a8_settings.machine_800 ? "FIRE: play   SELECT: 800XL   GREEN: settings"
                                                      : "FIRE: play   SELECT: 400/800   GREEN: settings")
@@ -569,13 +606,91 @@ static void draw_hint(int pos) {
     if (t == shown) return;
     shown = t;
     TFT_eSPI &tft = a8_tft();
-    tft.fillRect(0, 218, PANEL_W, 22, COL_BG);
+    tft.fillRect(0, HINT_Y - 1, PANEL_W, 18, COL_BG);
     tft.setTextFont(2);
     tft.setTextColor(COL_HINT, COL_BG);
-    tft.setCursor(8, 222);
+    tft.setCursor(8, HINT_Y);
     tft.print(t);
 #endif
 }
+
+/* The status bar (2026-12-19), under the hint: the pads connected - USB 1,
+ * USB 2, BT 1, BT 2 (A8_BLE) lit green - and the unit's battery (A8_BLE:
+ * the bridge's), its level, a bolt charging. Redrawn on a change only
+ * (force: the screen was cleared); polled twice a second. */
+#if !defined(PICO_TINY_SCREEN) && defined(A8_USB_HOST)
+#define A8_STATUS_BAR 1
+static void draw_status(bool force) {
+    static uint8_t pads_was = 0xFF;
+    static int pct_was = -2;
+    static uint8_t chg_was = 0xFF;
+    static int bt_was[2] = { -2, -2 };
+    static uint32_t polled = 0;
+    if (!force && millis() - polled < 500) return;
+    polled = millis();
+    const uint8_t pads = a8_input_pads_connected();
+    int pct = -1;
+    bool charging = false, full = false;
+    if (!a8_input_battery(&pct, &charging, &full)) pct = -1;
+    const uint8_t chg = (charging ? 1 : 0) | (full ? 2 : 0);
+    const int bt[2] = { a8_input_pad_battery(0), a8_input_pad_battery(1) };   /* (bridge 1.37) */
+    if (!force && pads == pads_was && pct == pct_was && chg == chg_was && bt[0] == bt_was[0] && bt[1] == bt_was[1]) return;
+    pads_was = pads; pct_was = pct; chg_was = chg; bt_was[0] = bt[0]; bt_was[1] = bt[1];
+    TFT_eSPI &tft = a8_tft();
+    const int y = STATUS_Y;
+    tft.fillRect(0, y - 1, PANEL_W, 240 - (y - 1), COL_BG);
+    tft.drawFastHLine(0, y - 1, PANEL_W, 0x2104);
+    tft.setTextFont(1);
+#ifdef A8_BLE
+    static const char *const NM[4] = { "USB 1", "USB 2", "BT 1", "BT 2" };
+    const int chips = 4;
+#else
+    static const char *const NM[2] = { "USB 1", "USB 2" };
+    const int chips = 2;
+#endif
+    int x = 6;
+    for (int i = 0; i < chips; i++) {
+        const bool on = pads & (1u << i);
+        /* (a BT pad's own battery, where it reports one: after its name,
+         * yellow at 35 % or less, red at 15 %) */
+        char lv[6] = "";
+        const int b = i >= 2 && on ? bt[i - 2] : -1;
+        if (b >= 0) snprintf(lv, sizeof lv, " %d%%", b);
+        const int w = tft.textWidth(NM[i]) + tft.textWidth(lv) + 8;
+        if (on) tft.fillRoundRect(x, y, w, 10, 3, 0x03E0);           /* (dark green) */
+        else tft.drawRoundRect(x, y, w, 10, 3, 0x4208);
+        tft.setTextColor(on ? TFT_WHITE : 0x6B4D);
+        tft.setCursor(x + 4, y + 1);
+        tft.print(NM[i]);
+        if (lv[0]) {
+            tft.setTextColor(b <= 15 ? TFT_RED : b <= 35 ? TFT_YELLOW : TFT_WHITE);
+            tft.print(lv);
+        }
+        x += w + 5;
+    }
+    if (pct >= 0) {                                /* the battery: the body, its tip, the level */
+        char t[8];
+        snprintf(t, sizeof t, "%d%%", pct);
+        const int bw = 20, bx = PANEL_W - 6 - bw - 2;
+        const uint16_t c = full ? TFT_GREEN : pct <= 15 ? TFT_RED : pct <= 35 ? TFT_YELLOW : TFT_GREEN;
+        tft.drawRect(bx, y, bw, 10, COL_TEXT);
+        tft.fillRect(bx + bw, y + 3, 2, 4, COL_TEXT);
+        const int fw = (bw - 4) * pct / 100;
+        if (fw > 0) tft.fillRect(bx + 2, y + 2, fw, 6, c);
+        if (charging && !full) {                   /* a bolt over it */
+            const int cx = bx + bw / 2;
+            tft.fillTriangle(cx + 1, y + 1, cx - 3, y + 5, cx, y + 5, TFT_WHITE);
+            tft.fillTriangle(cx - 1, y + 9, cx + 3, y + 4, cx, y + 4, TFT_WHITE);
+        }
+        tft.setTextColor(full ? TFT_GREEN : COL_TEXT);
+        const char *s = full ? "Full" : t;
+        tft.setCursor(bx - 4 - tft.textWidth(s), y + 1);
+        tft.print(s);
+    }
+}
+#else
+static void draw_status(bool) {}
+#endif
 static void draw_frame(void) {
     TFT_eSPI &tft = a8_tft();
     tft.fillScreen(COL_BG);
@@ -587,6 +702,7 @@ static void draw_frame(void) {
 #endif
     draw_tabs();
     hint_shown = nullptr;                          /* (drawn with the list: draw_counter) */
+    draw_status(true);
 }
 
 /* (pos: the tab's row) */
@@ -597,6 +713,10 @@ static void draw_row(int pos, int top, bool sel) {
     tft.fillRect(0, y, PANEL_W, ROW_H, bg);
     if (pos >= view_n()) return;
     const int idx = view_at(pos);
+    if (idx >= SET_BASE()) {                       /* a Settings row */
+        a8_settings_tab_draw_row(idx - SET_BASE(), TEXT_X, y, PANEL_W, ROW_H, FONT, sel, sel && set_edit);
+        return;
+    }
     tft.setTextFont(FONT);
     tft.setTextColor(COL_TEXT, bg);
     tft.setCursor(TEXT_X, y + 1);
@@ -663,7 +783,7 @@ static void draw_empty(void);
 static void draw_list(int top, int sel) {
     for (int i = 0; i < ROWS; i++) draw_row(top + i, top, top + i == sel);
     draw_counter(sel);
-    if (found == 0) draw_empty();                  /* (under the gear's rows) */
+    if (found == 0 && tab != TAB_SYS) draw_empty();   /* (the gear's rows fill the list since 2026-12-19) */
 }
 
 static void draw_empty(void) {
@@ -811,6 +931,8 @@ const char *a8_menu_pick(void) {
     drive.fav = false;
     strcpy(drive.name, "ROM Drive (USB)");
 
+    set_n = a8_settings_tab_rows();
+    set_edit = false;
     count_tabs();
     tab = a8_settings.list_tab;                    /* the last one (a8_settings) */
     tab_fix();                                     /* (no games: the gear's) */
@@ -857,6 +979,7 @@ const char *a8_menu_pick(void) {
         }
         /* up / down; the side (shoulder) buttons a page up / down - not
          * the stick's left / right */
+        draw_status(false);
         a8_input_menu_paging(true);
         const uint8_t raw = a8_input_menu();
         uint8_t b = raw & ~(A8M_LEFT | A8M_RIGHT);
@@ -896,6 +1019,35 @@ const char *a8_menu_pick(void) {
         }
         prev = b;
 
+        /* a Settings row's value being changed: LEFT / RIGHT change it (held:
+         * repeated); FIRE, MENU, up or down end that - saved */
+        if (tab == TAB_SYS && set_edit) {
+            const int si = view_at(sel) - SET_BASE();
+            /* (the stick's left / right: lr - b has them out for the tabs,
+             * so they changed nothing until 2026-12-19; held: repeated) */
+            static uint32_t lr_held_at = 0, lr_rep_at = 0;
+            uint8_t step = lr_new;
+            if (!lr) lr_held_at = 0;
+            else if (lr_new) { lr_held_at = now; lr_rep_at = now; }
+            else if (lr_held_at && now - lr_held_at > 400 && now - lr_rep_at > 120) { step = lr; lr_rep_at = now; }
+            if (step & (A8M_LEFT | A8M_RIGHT)) {
+                a8_settings_tab_change(si, (step & A8M_LEFT) ? -1 : 1);
+                draw_row(sel, top, true);
+            }
+            if (pressed & (A8M_OK | A8M_BACK | A8M_UP | A8M_DOWN)) {
+                const bool fire = (pressed & A8M_OK) != 0;
+                while (a8_input_menu() & (A8M_OK | A8M_BACK)) delay(10);
+                set_edit = false;
+                a8_settings_tab_done(si, fire);
+                draw_frame();                      /* (Screen mode's question box, the save's canvas) */
+                draw_list(top, sel);
+                prev = 0xFF;
+                lr_was = A8M_LEFT | A8M_RIGHT;
+                yellow_was = true;
+            }
+            delay(10);
+            continue;
+        }
         if (pressed & A8M_BACK) {
             /* MENU: back to the Quad on release */
             /* (standalone - no adapter chain-booted us - nothing to go back
@@ -1019,6 +1171,22 @@ const char *a8_menu_pick(void) {
                 bool as_800 = (pressed & A8M_ALT) != 0;
                 while (a8_input_menu() & (A8M_OK | A8M_ALT)) delay(10);
                 const int idx = view_at(sel);
+                if (idx >= SET_BASE()) {                   /* a Settings row: change its value, or its page */
+                    const int r = a8_settings_tab_ok(idx - SET_BASE());
+                    if (r == 1) {
+                        set_edit = true;
+                        draw_row(sel, top, true);
+                        draw_hint(sel);
+                    } else if (r == 2) {
+                        refresh_favs();
+                        draw_frame();
+                        draw_list(top, sel);
+                    }
+                    prev = 0xFF;
+                    lr_was = A8M_LEFT | A8M_RIGHT;
+                    yellow_was = true;
+                    continue;
+                }
                 if (idx == settings_row) {                  /* Settings */
                     a8_settings_screen();
                     refresh_favs();

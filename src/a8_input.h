@@ -14,6 +14,12 @@
 #define A8M_BACK  0x20
 #define A8M_ALT   0x40     /* SELECT: start the game as a 400/800 */
 #define A8M_GREEN 0x80     /* Green: the game's Game Settings (a8_gamecfg.cpp) */
+/* (the Duo XL and the Quad: their Green button is the first slot - FIRE,
+ * OK - and Red the second, 2026-12-19, as the adapter's button 0; the
+ * slots' names on screen swapped to match) */
+#if defined(PICO_XL) || defined(PICO_QUAD)
+#define A8_GREEN_FIRE 1
+#endif
 
 void    a8_input_init(void);
 /* Fill a8_input for the next frame. True = MENU held: leave the game. */
@@ -95,3 +101,12 @@ bool    a8_input_next_game(void);
 #endif
 
 #endif
+
+/* The menus' status bar (2026-12-19): which pads are connected - bit n:
+ * usb_pads n (USB pad 1, 2, BT pad 1, 2) - and (A8_BLE: the bridge says)
+ * the unit's battery: false with none known; *pct 0-100, *charging, *full. */
+uint8_t a8_input_pads_connected(void);
+bool    a8_input_battery(int *pct, bool *charging, bool *full);
+/* a pad's own battery (A8_BLE: BT pad n - 0, 1 - as its pad reports it,
+ * bridge 1.37+): 0-100, -1 not known */
+int     a8_input_pad_battery(int bt);

@@ -164,7 +164,12 @@ static const int PIN_RETURN = 7;                                     /* the 5-wa
  * TODO: XL PCB: check the Joy-Con's directions on the board (the Quad's
  * sense is assumed). PIN_5WAY: the serial monitor's and USB pad 1's
  * directions (virtual pins), as joystick 1's. */
-static const int PIN_RED = XL_EXP_PIN(XL_EXP_BIT_RED), PIN_GREEN = XL_EXP_PIN(XL_EXP_BIT_GREEN);
+/* (2026-12-19: the main fire - the first slot, "PIN_RED" here, FIRE and the
+ * menus' OK - is the Green button, the bottom (south) one, as a pad's
+ * bottom button and the adapter's button 0 (data/duoxlpcb.json); Red, the
+ * right one, is the second slot. The names on screen follow:
+ * A8_GREEN_FIRE) */
+static const int PIN_RED = XL_EXP_PIN(XL_EXP_BIT_GREEN), PIN_GREEN = XL_EXP_PIN(XL_EXP_BIT_RED);
 static const int PIN_BLUE = XL_EXP_PIN(XL_EXP_BIT_BLUE), PIN_YELLOW = XL_EXP_PIN(XL_EXP_BIT_YELLOW);
 static const int PIN_SELECT = XL_EXP_PIN(XL_EXP_BIT_WHITE), PIN_START = XL_EXP_PIN(XL_EXP_BIT_BLACK);
 static const int PIN_MENU = XL_EXP_PIN(XL_EXP_BIT_MENU), PIN_CLICK = XL_EXP_PIN(XL_EXP_BIT_CLICK);
@@ -198,7 +203,13 @@ static const int PIN_RETURN = PIN_SIDE_DOWN;                         /* none */
 /* (PIN_RETURN == PIN_SIDE_DOWN reads as "none"; with the USB host
  * PIN_SIDE_DOWN is the pad's R) */
 #else
+#ifdef A8_GREEN_FIRE
+/* (the Quad: Green - GPIO 15, the adapter's button 0 since 2026-12-19,
+ * data/quad.json - the first slot, FIRE; Red the second, as the Duo XL) */
+static const int PIN_RED = 15, PIN_GREEN = 14, PIN_BLUE = 16, PIN_YELLOW = 17;
+#else
 static const int PIN_RED = 14, PIN_GREEN = 15, PIN_BLUE = 16, PIN_YELLOW = 17;
+#endif
 static const int PIN_SELECT = 19, PIN_START = 20, PIN_MENU = 18, PIN_CLICK = 21;
 static const int PIN_JOY_X = 44, PIN_JOY_Y = 45;
 static const int8_t PIN_5WAY[4] = { -1, -1, -1, -1 };
@@ -680,7 +691,10 @@ void a8_input_usb_diag(A8UsbDiag *d) {
         usb_pads_ids(n, &d->vid[n], &d->pid[n]);
         /* (as games see it: through its profile, its steering stick) */
         d->mapped[n] = usbmap_of(n) != nullptr;
-        d->buttons[n] = d->mapped[n] ? padb(n) | usbmap_stick_dirs(n) : usb_pads_buttons(n);
+        /* (its stick's directions without a profile too - a pad that steers
+         * with a stick, not a hat: the BT Duo XL's lamps U D L R never lit,
+         * 2026-12-19) */
+        d->buttons[n] = d->mapped[n] ? padb(n) | usbmap_stick_dirs(n) : usb_pads_buttons(n) | usb_pads_stick_dirs(n);
         d->numbers[n] = usb_pads_numbers(n);
         d->raw_len[n] = (uint8_t)usb_pads_raw(n, d->raw[n]);
     }
@@ -972,6 +986,8 @@ bool a8_input_frame(void) {
 #endif
     in.key = -1;
     uint8_t nav;                          /* moves the on-screen keyboard's cursor */
+    uint8_t osk_pad_nav = 0;              /* ... and the pads of their own players' (2026-12-19) */
+    bool osk_pad_fire = false;
     bool kb_level = false, scale_level = false;   /* buttons mapped to Keyboard / Next scale */
     ports_poll();
 #ifdef PICO_5200
@@ -1206,6 +1222,13 @@ bool a8_input_frame(void) {
         }
         if (paddle2) in.pot[2 * pb + 1] = usb_paddle(1);   /* (the Joy-Con's paddle pair: its second) */
         else d2 |= usb_stick_dirs(pad);
+        /* (the on-screen keyboard open: this pad moves its cursor and types
+         * with its FIRE too - a pad of its own player opened it but couldn't
+         * steer it, 2026-12-19; nav and in.trig[pb] are the keyboard's, below) */
+        if (a8_osk_is_open()) {
+            osk_pad_nav |= d2;
+            if (p2 & A8U_B) osk_pad_fire = true;
+        }
         in.stick[pp] |= d2;
         if (d2 && is5200 && in.pot[2 * pp] == A8_POT_NONE) in.pot[2 * pp] = in.pot[2 * pp + 1] = A8_POT_NONE;
         /* (a 5200 game: controller 2's D-pad as its stick's edges, as pad 1's
@@ -1227,6 +1250,11 @@ bool a8_input_frame(void) {
             else if (a == A8_ACT_START) { if (is5200) in.key = AKEY_5200_START; else in.start = 1; }
             else if (a == A8_ACT_SELECT) in.select = 1;
             else if (a == A8_ACT_OPTION) in.option = 1;
+            /* (a pad of its own player - USB pad 2, the BT pads - opens the
+             * on-screen keyboard and steps the scale too: only the unit's
+             * own did, 2026-12-19) */
+            else if (a == A8_ACT_KEYBOARD) kb_level = true;
+            else if (a == A8_ACT_SCALE) scale_level = true;
             else if (a < 0x40 && in.key < 0) in.key = a;          /* an AKEY_* key */
         }
         /* (both together: MENU, held a second leaves the game - usb_buttons;
@@ -1270,6 +1298,8 @@ bool a8_input_frame(void) {
     /* The keyboard takes joystick 1 and its fire: the stick moves the
      * cursor (auto-repeat), fire types the key (held while fire is). */
     if (a8_osk_is_open()) {
+        nav |= osk_pad_nav;                  /* (the other pads': above) */
+        if (osk_pad_fire) in.trig[pb] = 1;
         /* Red and the click type a key whatever the game maps them to
          * (Game Settings), so a remapped Red can't lock the keyboard */
         if (low(PIN_RED) || low(PIN_CLICK) || low(PIN_SLOT_CLICK)) in.trig[pb] = 1;
@@ -1442,8 +1472,12 @@ static uint8_t menu_usb(uint8_t b) {
      * out. Before, FIRE did what HOME does.) */
     /* (then as pads go - FIRE, Green, Yellow being the pad's A, B, X: FIRE
      * OK, Green back, Yellow Game Settings; no row of its own for back) */
+    /* (every pad so, 2026-12-19: FIRE - B's slot, button 1 by HID numbers,
+     * the bottom of the four on an SNES-style pad and most BLE pads - OK,
+     * Green - the right one - back; a pad without a profile had button 1
+     * as back here and fire in a game) */
     auto menu_bits = [](int n, uint32_t v) -> uint32_t {
-        if (!usbmap_of(n)) return v;
+        (void)n;
         uint32_t o = v & ~(A8U_A | A8U_B);
         if (v & A8U_B) o |= A8U_A;                       /* FIRE: OK */
         if (v & A8U_A) o |= A8U_B;                       /* Green: back */
@@ -1588,7 +1622,10 @@ bool a8_input_menu_yellow(void) {
 
 void a8_input_joycon_diag(int raw[2], int centre[2], int lo[2], int hi[2], int16_t pot[2]) {
 #ifdef A8_USB_HOST
-    if (usb_analog(0)) {                     /* a USB pad's analog stick: as reported, its range */
+    /* (only where there's no thumbstick - the Fruit Jam: on the Duo XL a
+     * USB pad 1 with a stick took the thumbstick's box, and it never moved,
+     * 2026-12-19) */
+    if (joy_x.pin < 0 && usb_analog(0)) {    /* a USB pad's analog stick: as reported, its range */
         for (int a = 0; a < 2; a++) {
             int32_t v, lmin, lmax;
             usb_pads_axis_raw(0, a, &v, &lmin, &lmax);
@@ -1669,3 +1706,38 @@ bool a8_input_next_game(void) {
 #define A8_BLE_SCREEN 1
 #include "a8_ble_impl.h"
 #endif
+
+uint8_t a8_input_pads_connected(void) {
+    uint8_t m = 0;
+#ifdef A8_USB_HOST
+    for (int n = 0; n < USB_PADS_MAX && n < 8; n++) if (usb_pads_connected(n)) m |= 1u << n;
+#endif
+    return m;
+}
+
+bool a8_input_battery(int *pct, bool *charging, bool *full) {
+#ifdef A8_BLE
+    if (!ble_present() || (ble.pflags & 0x20)) return false;   /* (bit 5: no battery) */
+    *pct = ble.batt_pct > 100 ? 100 : ble.batt_pct;
+    *charging = (ble.pflags & 0x02) != 0;
+    *full = (ble.pflags & 0x04) != 0;
+    return true;
+#else
+    (void)pct; (void)charging; (void)full;
+    return false;
+#endif
+}
+
+int a8_input_pad_battery(int bt) {
+#ifdef A8_BLE
+    if (bt < 0 || bt > 1) return -1;
+    int s = bt;
+    if (ble_extra_of >= 0 && bt == 1 - ble_extra_of) s = ble_extra_of;   /* (a two-pad device's second: its battery) */
+    if (!ble.slot[s].mounted && s == bt) return -1;
+    const uint8_t b = ble.slot[s].batt;
+    return b > 100 ? -1 : b;
+#else
+    (void)bt;
+    return -1;
+#endif
+}

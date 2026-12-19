@@ -232,20 +232,27 @@ static void usbmap_value(const UsbProfile &u, int row, char *t, size_t cap) {
 }
 
 static void usbmap_row(const UsbProfile &u, int row, bool cur, bool flash_on) {
+#ifdef A8_GREEN_FIRE
+    /* (the Duo XL: FIRE its Green, the bottom button - a pad's bottom one -
+     * and the second its Red, the right one, 2026-12-19) */
+    static const char *const LABEL[UM_ROWS] = { "Directions", "FIRE / Green  (S)", "Red  (E)", "Yellow  (N)", "Blue  (W)", "Left shoulder",
+                                                "Right shoulder", "SELECT", "START", "HOME (menu)" };
+#else
     static const char *const LABEL[UM_ROWS] = { "Directions", "FIRE / Red  (E)", "Green  (S)", "Yellow  (N)", "Blue  (W)", "Left shoulder",
                                                 "Right shoulder", "SELECT", "START", "HOME (menu)" };
+#endif
     TFT_eSPI &tft = a8_tft();
     const int y = UM_Y0 + row * UM_RH;
     const uint16_t bg = cur ? 0x2A69 : TFT_BLACK;
     tft.fillRect(0, y, 320, UM_RH, bg);
     tft.setTextFont(2);
-    tft.setTextColor(TFT_WHITE, bg);
+    tft.setTextColor(TFT_WHITE);   /* (no text background: font 2's 16 px cell was taller than the 15 px row, 2026-12-19) */
     tft.setCursor(16, y);
     tft.print(LABEL[row]);
     char t[32];
     usbmap_value(u, row, t, sizeof(t));
     if (flash_on) snprintf(t, sizeof(t), "used again: set it");   /* (a duplicate cleared it) */
-    tft.setTextColor(flash_on ? TFT_RED : t[0] == '-' ? TFT_DARKGREY : 0x07FF, bg);
+    tft.setTextColor(flash_on ? TFT_RED : t[0] == '-' ? TFT_DARKGREY : 0x07FF);
     tft.setCursor(304 - tft.textWidth(t), y);
     tft.print(t);
 }
@@ -348,7 +355,11 @@ void a8_usbmap_screen_pad(int pad) {
         usbmap_buttons(row);
     };
     auto prompt = [&]() {
+#ifdef A8_GREEN_FIRE
+        static const char *const P[UM_ROWS] = { nullptr, "FIRE: the bottom (south) button", "Red: the right (east) button",
+#else
         static const char *const P[UM_ROWS] = { nullptr, "FIRE: the right (east) button", "Green: the bottom (south) button",
+#endif
                                                 "Yellow: the top (north) button", "Blue: the left (west) button",
                                                 "the left shoulder", "the right shoulder", "SELECT", "START",
                                                 "HOME (back to the menu)" };

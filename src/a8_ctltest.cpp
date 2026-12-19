@@ -24,6 +24,9 @@
 #include "a8_platform.h"
 #include "pico_5200ctl.h"
 #include "pico_paddles.h"
+#if XL_DEBUG_UART
+#include "xl_board.h"                    /* xl_dbg (debug builds) */
+#endif
 
 static const uint16_t COL_BG = TFT_BLACK, COL_TEXT = TFT_WHITE, COL_TITLE = 0xFD20,
                       COL_HINT = TFT_DARKGREY, COL_ON = TFT_GREEN, COL_OFF = 0x4208,
@@ -83,8 +86,14 @@ static void lamp(int x, int y, const char *label, bool on) {
 }
 
 static void draw_buttons(int y) {
+#ifdef A8_GREEN_FIRE
+    /* (A8B_RED: the first slot - the Green button on the Duo XL, a8_input.h) */
+    static const char *const NAMES[A8B_MENU + 1] = { "GREEN", "RED", "BLUE", "YELLOW", "START",
+                                                     "SELECT", "CLICK", "MENU" };
+#else
     static const char *const NAMES[A8B_MENU + 1] = { "RED", "GREEN", "BLUE", "YELLOW", "START",
                                                      "SELECT", "CLICK", "MENU" };
+#endif
     int x = 4;
     for (int b = 0; b <= A8B_MENU; b++) {
         lamp(x, y, NAMES[b], a8_input_button(b));
@@ -164,22 +173,61 @@ static void draw_paddles(int n, int bar_at[2]) {
 #ifdef A8_USB_HOST
 /* The Fruit Jam's USB ports: the pad (its USB IDs, what it holds, its raw
  * report - to map another pad), the keyboard (its keys, the Atari key). */
+/* (a row drawn again only when it changed - a BT pad's reports come all
+ * the time, its stick never quite still: every row redrawn every pass
+ * starved the menus' music, 2026-12-19; reset as the screen opens) */
+static char usb_last_line[4][64];
+static uint32_t usb_last_lamps[4];
+static bool usb_last_valid[4];
 static void draw_usb(int y) {
     A8UsbDiag d;
     a8_input_usb_diag(&d);
     static const char *const N[12] = { "U", "D", "L", "R", "A", "B", "X", "Y", "L1", "R1", "SEL", "START" };
     /* (two rows: USB pad 1 / 2 - or, while that one isn't plugged, BT pad
      * 1 / 2: usb_pads 2, 3, A8_BLE, 2026-12-19) */
-    for (int row = 0; row < 2; row++, y += 26) {
-        const bool bt = !d.pad[row] && A8_DIAG_PADS > 2 + row && d.pad[2 + row];
-        const int n = bt ? 2 + row : row;
+    /* (four rows where there are BT pads - USB pad 1, 2, BT pad 1, 2: with
+     * both USB pads plugged the BT ones were never shown, 2026-12-19) */
+#ifdef A8_BLE
+    /* (from 76: the ports' FIRE lamps reach 74; the keyboard's line then
+     * beside THUMBSTICK, at 160) */
+    const int rows = A8_DIAG_PADS > 2 ? 4 : 2, step = rows == 4 ? 21 : 26, ly = rows == 4 ? 9 : 10;
+    if (rows == 4) y = 76;
+#else
+    const int rows = 2, step = 26, ly = 10;
+#endif
+    for (int row = 0; row < rows; row++, y += step) {
+        const bool bt = row >= 2;
+        const int n = row;
         char hex[28] = "", num[20] = "";
         for (int i = 0; i < d.raw_len[n] && i < 8; i++) snprintf(hex + i * 3, 4, "%02x ", d.raw[n][i]);
         for (int i = 0; i < 16; i++)                     /* the buttons held, by number */
             if (d.numbers[n] & (1u << i)) snprintf(num + strlen(num), sizeof(num) - strlen(num), "%d ", i + 1);
-        if (bt)            text_at(4, y, COL_ON, "BT  %d %04x:%04x %-24s#%-12s", row + 1, d.vid[n], d.pid[n], hex, num);
-        else if (d.pad[n]) text_at(4, y, COL_ON, "PAD %d %04x:%04x %-24s#%-12s", n + 1, d.vid[n], d.pid[n], hex, num);
-        else               text_at(4, y, COL_HINT, "PAD %d not plugged %-34s", n + 1, "");
+        char line[64];
+        if (bt && d.pad[n]) snprintf(line, sizeof(line), "BT  %d %04x:%04x %-24s#%-12s", row - 1, d.vid[n], d.pid[n], hex, num);
+        else if (bt)       snprintf(line, sizeof(line), "BT  %d not connected %-31s", row - 1, "");
+        else if (d.pad[n]) snprintf(line, sizeof(line), "PAD %d %04x:%04x %-24s#%-12s", n + 1, d.vid[n], d.pid[n], hex, num);
+        else               snprintf(line, sizeof(line), "PAD %d not plugged %-34s", n + 1, "");
+        const uint32_t lamps = d.buttons[n] ^ (d.mapped[n] ? 0x80000000u : 0);
+        if (usb_last_valid[row] && lamps == usb_last_lamps[row] && !strcmp(line, usb_last_line[row])) continue;
+        const bool lamps_same = usb_last_valid[row] && lamps == usb_last_lamps[row];
+        usb_last_valid[row] = true;
+        usb_last_lamps[row] = lamps;
+        strcpy(usb_last_line[row], line);
+        text_at(4, y, d.pad[n] ? COL_ON : COL_HINT, "%s", line);
+#if XL_DEBUG_UART
+        {   /* (debug builds: what the lamps are drawn from, as it changes - a
+             * BT pad's lamps never lit, 2026-12-19) */
+            static uint32_t was[4] = { 1, 1, 1, 1 };
+            static uint16_t wasn[4];
+            if (d.buttons[n] != was[n] || d.numbers[n] != wasn[n]) {
+                was[n] = d.buttons[n];
+                wasn[n] = d.numbers[n];
+                xl_dbg("[test] pad %d: on %d mapped %d buttons %08lx numbers %04x raw %s\r\n", n + 1, d.pad[n],
+                       d.mapped[n], (unsigned long)d.buttons[n], d.numbers[n], hex);
+            }
+        }
+#endif
+        if (lamps_same) continue;
         int x = 4;
         if (d.mapped[n]) {                               /* its profile: the unit's names */
             static const char *const M[13] = { "U", "D", "L", "R", "FIRE", "GRN", "YEL", "BLU", "L1", "R1",
@@ -187,25 +235,27 @@ static void draw_usb(int y) {
             static const uint32_t B[13] = { A8U_UP, A8U_DOWN, A8U_LEFT, A8U_RIGHT, A8U_B, A8U_A, A8U_X, A8U_Y,
                                             A8U_L, A8U_R, A8U_SELECT, A8U_START, A8U_MENU };
             for (int i = 0; i < 13; i++) {
-                lamp(x, y + 10, M[i], d.buttons[n] & B[i]);
+                lamp(x, y + ly, M[i], d.buttons[n] & B[i]);
                 x += (int)strlen(M[i]) * 6 + 9;
             }
         } else
         for (int i = 0; i < 12; i++) {
-            lamp(x, y + 10, N[i], d.buttons[n] & (1u << i));
+            lamp(x, y + ly, N[i], d.buttons[n] & (1u << i));
             x += (int)strlen(N[i]) * 6 + 10;
         }
     }
-    y -= 42;                                             /* (the keyboard line: y + 42) */
+    y -= 42;                                             /* (the keyboard line: y + 42 - under the last row) */
     if (d.keyboard) {
         char k[28] = "";
         for (int i = 2; i < 8; i++) if (d.kbd[i]) snprintf(k + strlen(k), sizeof(k) - strlen(k), "%02x ", d.kbd[i]);
         char a[8];
         if (d.key >= 0) snprintf(a, sizeof(a), "%02x", d.key & 0xFF);
         else snprintf(a, sizeof(a), "-");
-        text_at(4, y + 42, COL_ON, "USB KEYBOARD mod %02x keys %-15s atari %-3s", d.kbd[0], k, a);
+        if (rows == 4) text_at(80, 160, COL_ON, "KEYBOARD mod %02x keys %-15s atari %-3s", d.kbd[0], k, a);
+        else text_at(4, y + 42, COL_ON, "USB KEYBOARD mod %02x keys %-15s atari %-3s", d.kbd[0], k, a);
     } else {
-        text_at(4, y + 42, COL_HINT, "USB KEYBOARD not plugged                              ");
+        if (rows == 4) text_at(80, 160, COL_HINT, "KEYBOARD not plugged                    ");
+        else text_at(4, y + 42, COL_HINT, "USB KEYBOARD not plugged                              ");
     }
 }
 #endif
@@ -272,6 +322,9 @@ void a8_ctltest_screen(void) {
 }
 #else
 void a8_ctltest_screen(void) {
+#ifdef A8_USB_HOST
+    for (bool &v : usb_last_valid) v = false;
+#endif
     TFT_eSPI &tft = a8_tft();
     tft.fillScreen(COL_BG);
     tft.setTextFont(2);
@@ -282,7 +335,8 @@ void a8_ctltest_screen(void) {
     tft.setCursor(220, 4);
     tft.print("MENU: back");
     tft.drawFastHLine(0, 23, 320, COL_HINT);
-    text_at(4, 230, COL_HINT, "Move each stick all the way round once to learn its range.");
+    /* (52 characters: 59 ran past the edge at "its r", 2026-12-19) */
+    text_at(4, 230, COL_HINT, "Move each stick all the way round to learn its range.");
 
 #ifdef PICO_5200
     Box pads[2] = { { 4, 42, 82 }, { 164, 42, 82 } };
@@ -292,7 +346,7 @@ void a8_ctltest_screen(void) {
     int bar_at[2][2] = { { -2, -2 }, { -2, -2 } };       /* force the first draw */
 #endif
     Box joy = { 4, 170, 34 };
-    text_at(4, 160, COL_HINT, "JOY-CON");
+    text_at(4, 160, COL_HINT, "THUMBSTICK");   /* (was "JOY-CON": the part's name, not the user's, 2026-12-19) */
     box_frame(joy);
 
     while (a8_input_button(A8B_MENU)) delay(10);       /* a press still held: not ours */

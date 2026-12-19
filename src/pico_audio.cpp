@@ -800,6 +800,16 @@ static const int MUSIC_SKIP_MS = 1500;       /* ... and after a skip (the click)
 static const char *const MUSIC_NAMES[] = { "Tavern Jig", "Moonlit Keep", "Woodland Shrine",
                                            "Eve of Battle", "Halls of the Lost" };
 static const int MUSIC_NAMED = (int)(sizeof(MUSIC_NAMES) / sizeof(MUSIC_NAMES[0]));
+/* (10 songs, 2026-12-19: played in an order shuffled once a start - every
+ * song, then the same order again; leaving a game restarts the board: a
+ * new order) */
+static uint8_t g_order[32];                  /* the songs in their order */
+static int g_order_at = 0;                   /* the one playing, in g_order */
+static int music_next_in_order(void) {
+    const int n = MENU_MUSIC[5] < 32 ? MENU_MUSIC[5] : 32;
+    g_order_at = (g_order_at + 1) % n;
+    return g_order[g_order_at];
+}
 static volatile uint32_t g_song_seq = 0;     /* +1 each song announced */
 static volatile int g_song_told = 0;         /* the song announced last */
 static void music_announce(int song) { g_song_told = song; g_song_seq++; }
@@ -832,6 +842,7 @@ struct MenuSound {
 };
 static MenuSound g_ms;
 static bool     g_menu = false, g_menu_music = false;
+static bool     g_music_off = false;     /* Settings > Menu music: Off (2026-12-19) */
 static uint32_t g_menu_rate = 22050;
 
 #ifdef A8_MENU_MUSIC
@@ -879,7 +890,7 @@ static void music_song(MenuSound &m, int song) {
 static int16_t menu_sample(MenuSound &m) {
     int32_t v = 0;
 #ifdef A8_MENU_MUSIC
-    if (!g_menu_music) return 0;
+    if (!g_menu_music || g_music_off) return 0;
     if (m.gap) {                                             /* between songs */
         if (--m.gap == 0) {
             music_song(m, m.next);
@@ -911,7 +922,7 @@ static int16_t menu_sample(MenuSound &m) {
     if (++m.pos >= m.song_end) {
         if (++m.plays >= MUSIC_PLAYS) {
             m.plays = 0;
-            m.next = m.song + 1;
+            m.next = music_next_in_order();
             m.told = false;
             m.gap = g_menu_rate * MUSIC_GAP_MS / 1000;
         }
@@ -934,9 +945,18 @@ extern "C" void pico_audio_menu_sound(int sample_rate, int music) {
 #ifdef A8_MENU_MUSIC
         {   /* (a song picked at random once: Game Settings in a game comes back here, music off) */
             static int first = -1;
-            if (first < 0) first = (int)(rp2040.hwrand32() % MENU_MUSIC[5]);
-            music_song(g_ms, first);
-            if (music) music_announce(g_ms.song);
+            if (first < 0) {
+                const int n = MENU_MUSIC[5] < 32 ? MENU_MUSIC[5] : 32;
+                for (int i = 0; i < n; i++) g_order[i] = (uint8_t)i;
+                for (int i = n - 1; i > 0; i--) {    /* (Fisher-Yates) */
+                    const int j = (int)(rp2040.hwrand32() % (uint32_t)(i + 1));
+                    const uint8_t t = g_order[i]; g_order[i] = g_order[j]; g_order[j] = t;
+                }
+                g_order_at = 0;
+                first = g_order[0];
+            }
+            music_song(g_ms, g_order[g_order_at]);
+            if (music && !g_music_off) music_announce(g_ms.song);
         }
 #endif
         g_menu = true;
@@ -950,15 +970,26 @@ extern "C" void pico_audio_menu_sound(int sample_rate, int music) {
 /* The menus' next song, now (the game list: the Joy-Con's click). */
 extern "C" void pico_audio_menu_next_song(void) {
 #ifdef A8_MENU_MUSIC
-    if (!g_menu || !g_menu_music) return;
+    if (!g_menu || !g_menu_music || g_music_off) return;
     /* its name now, the song after a moment's silence (a click in the gap:
      * the one after that) */
-    const int n = MENU_MUSIC[5];
-    g_ms.next = ((g_ms.gap ? g_ms.next : g_ms.song) + 1) % n;
+    /* (the next in the order; a click in the gap: the one after) */
+    g_ms.next = music_next_in_order();
     g_ms.plays = 0;
     g_ms.told = true;
     g_ms.gap = g_menu_rate * MUSIC_SKIP_MS / 1000;
     music_announce(g_ms.next);
+#endif
+}
+
+/* Settings > Menu music: on / off (the song where it was, its name shown
+ * again when it comes back on) */
+extern "C" void pico_audio_menu_music_set(int on) {
+    const bool off = !on;
+    if (off == g_music_off) return;
+    g_music_off = off;
+#ifdef A8_MENU_MUSIC
+    if (on && g_menu && g_menu_music) music_announce(g_ms.gap ? g_ms.next : g_ms.song);
 #endif
 }
 

@@ -108,6 +108,17 @@ void a8_settings_set_game_players(int preset);
 const char *a8_settings_players_name(int preset);
 void a8_settings_players_screen(void);            /* Settings > Players (saves nothing: the caller) */
 void a8_settings_controllers_screen(void);        /* Settings > Controllers: pairing, a pad's buttons, Controller test */
+/* Settings as the game list's gear tab (2026-12-19: the tabs stay shown;
+ * a8_menu.cpp draws and drives the rows). FIRE on a row with a value
+ * highlights it - LEFT / RIGHT change it - and FIRE again (or MENU, up,
+ * down) ends that, saved; FIRE on a page (Players, Controllers, Controller
+ * test) opens it. LEFT / RIGHT otherwise: the tabs. */
+int  a8_settings_tab_rows(void);
+void a8_settings_tab_draw_row(int i, int x, int y, int w, int h, int font, bool sel, bool editing);
+int  a8_settings_tab_ok(int i);                   /* 1: a value to change now; 2: a page was open (redraw) */
+void a8_settings_tab_change(int i, int dir);
+void a8_settings_tab_done(int i, bool fire);      /* editing ended (FIRE: Screen mode tries the one picked) */
+const char *a8_settings_tab_hint(int i, bool editing);
 bool a8_settings_path_fav(const char *path);
 void a8_settings_set_game_stick_off(bool on);
 void a8_settings_save_game(void);              /* ... the game ends (if it changed) */
