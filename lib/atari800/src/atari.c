@@ -332,15 +332,22 @@ static int load_roms(void)
 	}
 	else if (Atari800_machine_type != Atari800_MACHINE_5200) {
 		/* OS ROM found, try loading BASIC. */
-		MEMORY_have_basic = basic_ver != -1 && SYSROM_LoadImage(basic_ver, MEMORY_basic);
+		/* (Pico2Atari8: read in place - a built-in ROM's data in flash; a
+		   BASIC ROM file has none to point at: the built-in Altirra
+		   BASIC then. memory.c MEMORY_basic) */
+		MEMORY_basic = basic_ver != -1 ? SYSROM_roms[basic_ver].data : NULL;
+		if (MEMORY_basic == NULL)
+			MEMORY_basic = SYSROM_roms[SYSROM_ALTIRRA_BASIC].data;
+		MEMORY_have_basic = MEMORY_basic != NULL;
 		if (!MEMORY_have_basic)
 			/* Missing BASIC ROM. Don't fail when it happens. */
 			Atari800_builtin_basic = FALSE;
 
 		if (Atari800_builtin_game) {
 			/* Try loading built-in XEGS game. */
-			if (xegame_ver == -1
-				|| !SYSROM_LoadImage(xegame_ver, MEMORY_xegame))
+			/* (Pico2Atari8: none kept - memory.c MEMORY_xegame) */
+			(void)xegame_ver;
+			if (TRUE)
 				/* Missing XEGS game ROM. */
 				Atari800_builtin_game = FALSE;
 		}

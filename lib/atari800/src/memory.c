@@ -74,9 +74,15 @@ map_save save_map[2] = {
 
 #endif /* PAGED_ATTRIB */
 
-UBYTE MEMORY_basic[8192];
+/* (Pico2Atari8: BASIC read where it is - the built-in Altirra BASIC in
+ * flash - not an 8 KB copy in RAM: it's only read (copied to $A000, or
+ * mapped there by builtin_cart), and off for every game anyway (-nobasic,
+ * main.cpp). The XEGS's built-in game not at all: the machine is an 800XL
+ * or an 800 here. 16 KB of RAM - the Duo XL's heap was ~2 KB, games and
+ * saves failed with the BT pads, 2026-12-19.) */
+UBYTE const *MEMORY_basic = NULL;
 UBYTE MEMORY_os[16384];
-UBYTE MEMORY_xegame[8192];
+UBYTE const *MEMORY_xegame = NULL;
 
 int MEMORY_xe_bank = 0;
 int MEMORY_selftest_enabled = 0;
@@ -403,7 +409,7 @@ void MEMORY_StateSave(UBYTE SaveVerbose)
 		if (SaveVerbose != 0)
 			StateSav_SaveUBYTE(&MEMORY_os[0], 16384);
 		StateSav_SaveUBYTE(&under_atarixl_os[0], 16384);
-		if (SaveVerbose != 0)
+		if (SaveVerbose != 0 && MEMORY_xegame != NULL)
 			StateSav_SaveUBYTE(MEMORY_xegame, 0x2000);
 	}
 
@@ -577,15 +583,25 @@ void MEMORY_StateRead(UBYTE SaveVerbose, UBYTE StateVersion)
 #endif
 
 	if (Atari800_machine_type == Atari800_MACHINE_XLXE) {
-		if (SaveVerbose)
-			StateSav_ReadUBYTE(&MEMORY_basic[0], 8192);
+		if (SaveVerbose) {
+			/* (Pico2Atari8: BASIC is in flash - read past it) */
+			UBYTE skip[256];
+			int i;
+			for (i = 0; i < 8192; i += sizeof(skip))
+				StateSav_ReadUBYTE(skip, sizeof(skip));
+		}
 		StateSav_ReadUBYTE(&under_cartA0BF[0], 8192);
 
 		if (SaveVerbose)
 			StateSav_ReadUBYTE(&MEMORY_os[0], 16384);
 		StateSav_ReadUBYTE(&under_atarixl_os[0], 16384);
-		if (StateVersion >= 7 && SaveVerbose)
-			StateSav_ReadUBYTE(MEMORY_xegame, 0x2000);
+		if (StateVersion >= 7 && SaveVerbose && MEMORY_xegame != NULL) {
+			/* (Pico2Atari8: no XEGS game kept - read past it) */
+			UBYTE skip[256];
+			int i;
+			for (i = 0; i < 0x2000; i += sizeof(skip))
+				StateSav_ReadUBYTE(skip, sizeof(skip));
+		}
 	}
 
 	if (StateVersion >= 7) {

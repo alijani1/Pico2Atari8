@@ -94,9 +94,9 @@ void MEMORY_ROM_PutByte(UWORD addr, UBYTE byte);
 
 #endif /* PAGED_ATTRIB */
 
-extern UBYTE MEMORY_basic[8192];
+extern UBYTE const *MEMORY_basic;    /* (Pico2Atari8: 8 KB in flash, memory.c) */
 extern UBYTE MEMORY_os[16384];
-extern UBYTE MEMORY_xegame[8192];
+extern UBYTE const *MEMORY_xegame;   /* (Pico2Atari8: NULL, memory.c) */
 
 extern int MEMORY_xe_bank;
 extern int MEMORY_selftest_enabled;
