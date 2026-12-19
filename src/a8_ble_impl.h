@@ -268,6 +268,10 @@ static void ble_frame(const InputFrame &f) {
 #if XL_DEBUG_UART
         case InputFrame::PAD_BATTERY:        /* (bridge 1.37: a pad's Battery Service level) */
             if (f.data2 < InputFrame::MAX_CENTRAL_PADS) ble.slot[f.data2].batt = f.data3;
+#ifdef PICO_XL
+            if (f.data3 <= 100) xl_dbg("[ble] pad %d battery %u%%\r\n", f.data2 + 1, f.data3);
+            else xl_dbg("[ble] pad %d: no battery level (no Battery Service)\r\n", f.data2 + 1);
+#endif
             break;
         case InputFrame::PAD_LOG: {          /* the C3's log (bridge 1.33+), a line at a time (debug builds) */
             static char line[100];
