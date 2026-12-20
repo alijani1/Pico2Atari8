@@ -95,7 +95,9 @@ void    a8_input_usb_diag(A8UsbDiag *d);
 static const size_t A8_SCRATCH_USBMAP  = 25600;   /* a8_usbmap: the profiles' text (2 KB) */
 static const size_t A8_SCRATCH_BLE_MAP = 27648;   /* a8_ble: a pad's report map (1 KB) */
 static const size_t A8_SCRATCH_BLE_RES = 28672;   /* a8_ble: the pairing scan's list (512 bytes) */
-static const size_t A8_SCRATCH_END     = 29184;
+static const size_t A8_SCRATCH_COVERS  = 29184;   /* a8_covers: the covers known (4.5 KB; its cache: the zip
+                                                   * directory's place, after the scan) */
+static const size_t A8_SCRATCH_END     = 33792;
 uint8_t *a8_menu_scratch(size_t at, size_t len);
 #endif
 uint8_t a8_input_port_dirs(int n, bool *fire);

@@ -295,8 +295,8 @@ static void draw_screen(int sel) {
     }
     tft.setTextColor(COL_HINT, COL_BG);
     tft.setCursor(8, 222);
-    tft.print(g2600 ? "LEFT/RIGHT or FIRE: change  MENU: back"     /* (no keys to pick) */
-                    : "LEFT/RIGHT: change  FIRE: any key  MENU: back");   /* 303 px: fits */
+    tft.print(g2600 ? "LEFT/RIGHT or FIRE: change  Red: back"     /* (no keys to pick) */
+                    : "LEFT/RIGHT: change  FIRE: any key  Red: back");   /* 303 px: fits (Red or MENU) */
 #endif
 }
 
@@ -356,13 +356,13 @@ static bool ask_delete(void) {
     tft.print("It is deleted from the SD card for good.");
     tft.setTextColor(COL_HINT, COL_BG);
     tft.setCursor(8, 222);
-    tft.print("FIRE: delete   MENU or LEFT: keep");
+    tft.print("FIRE: delete   Red / MENU: keep");
 #endif
     wait_release();
     for (;;) {
         const uint8_t b = a8_input_menu();
         if (b & A8M_OK) { wait_release(); return true; }
-        if (b & (A8M_BACK | A8M_LEFT)) { wait_release(); return false; }
+        if (b & (A8M_BACK | A8M_GREEN | A8M_LEFT)) { wait_release(); return false; }   /* (Red: back too, 2026-12-19) */
         delay(10);
     }
 }
@@ -438,7 +438,7 @@ static int pick_key(int slot, uint8_t current) {
     tft.drawFastHLine(0, 25, PANEL_W, COL_HINT);
     tft.setTextColor(COL_HINT, COL_BG);
     tft.setCursor(8, 222);
-    tft.print("FIRE: pick   MENU: back");
+    tft.print("FIRE: pick   Red / MENU: back");
 #endif
     for (int r = 0; r < pk_rows; r++)
         for (int i = 0; i < pk_n[r]; i++) pk_draw_key(r, i, r == cr && i == ci);
@@ -459,7 +459,7 @@ static int pick_key(int slot, uint8_t current) {
         }
         if (cr != or_ || ci != oi) { pk_draw_key(or_, oi, false); pk_draw_key(cr, ci, true); }
         if (p & A8M_OK) { wait_release(); return pk[cr][ci].code; }
-        if (p & A8M_BACK) { wait_release(); return -1; }
+        if (p & (A8M_BACK | A8M_GREEN)) { wait_release(); return -1; }   /* (Red: back too) */
         delay(10);
     }
 }
@@ -594,8 +594,10 @@ void a8_gamecfg_screen(const char *name, bool is5200, bool in_game, bool has_dis
         } else if (row == ROW_BACK && (p & A8M_OK)) {
             break;
         }
-        if (p & A8M_BACK) break;
+        /* Red (A8M_GREEN - the unit's, a BT / USB pad's) back too, not MENU
+         * alone: a BT pad has no MENU of its own (2026-12-19) */
+        if (p & (A8M_BACK | A8M_GREEN)) break;
         delay(10);
     }
-    while (a8_input_menu() & (A8M_BACK | A8M_OK)) delay(10);
+    while (a8_input_menu() & (A8M_BACK | A8M_OK | A8M_GREEN)) delay(10);
 }

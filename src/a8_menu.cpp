@@ -28,6 +28,7 @@
 #include "vcs_host.h"
 #include "pico_audio.h"
 #include "a8_ui_font.h"
+#include "a8_covers.h"
 #ifdef PICO_XL
 #include "xl_board.h"                    /* xl_dbg: the debug UART */
 #endif
@@ -926,8 +927,48 @@ static void icon_star(int cx, int cy, uint16_t c) {
     }
 }
 /* the tile: the name's first letter or digit (a cover later) */
+#ifdef A8_COVERS
+/* Covers to draw once nothing is pressed (read from the card: a8_covers.h),
+ * by where they go - a tile drawn again replaces its own. */
+static struct { int16_t id, x, y; int8_t size; } cover_wants[8];
+static int cover_n = 0;
+static void cover_drop(int y0, int y1) {           /* (rows y0..y1 drawn again) */
+    for (int i = 0; i < cover_n; )
+        if (cover_wants[i].y >= y0 && cover_wants[i].y < y1) cover_wants[i] = cover_wants[--cover_n];
+        else i++;
+}
+/* a game's cover at x, y: now from the cache, or later - its tile drawn
+ * first then, w x h if w (true: it has one) */
+static bool cover_tile(int idx, int size, int x, int y, int w = 0, int h = 0) {
+    const int id = a8_cover_find(games[idx].path, games[idx].name);
+    if (id < 0) return false;
+    if (a8_cover_draw(id, size, x, y, false)) return true;
+    if (w) {
+        a8_tft().fillRoundRect(x, y, w, h, 3, COL_TILE);
+        a8_tft().drawRoundRect(x, y, w, h, 3, COL_TILE_EDGE);
+    }
+    if (cover_n < 8) cover_wants[cover_n++] = { (int16_t)id, (int16_t)x, (int16_t)y, (int8_t)size };
+    return true;
+}
+/* One cover read and drawn (the big card's first); false: none waits */
+static bool cover_next(void) {
+    if (!cover_n) return false;
+    int k = 0;
+    for (int i = 0; i < cover_n; i++) if (cover_wants[i].size == A8_COVER_CARD) k = i;
+    const auto w = cover_wants[k];
+    cover_wants[k] = cover_wants[--cover_n];
+    const uint32_t t0 = micros();
+    a8_cover_draw(w.id, w.size, w.x, w.y, true);
+    xl_dbg("[covers] drawn %d (%d) in %lu us\r\n", w.id, w.size, (unsigned long)(micros() - t0));
+    return true;
+}
+#endif
 static void draw_tile(int x, int y, int w, int h, int idx) {
     TFT_eSPI &tft = a8_tft();
+#ifdef A8_COVERS
+    /* (its cover: the tile without its letter until it's read) */
+    if (cover_tile(idx, w == A8_COVER_W[A8_COVER_ROW] ? A8_COVER_ROW : A8_COVER_SMALL, x, y, w, h)) return;
+#endif
     tft.fillRoundRect(x, y, w, h, 3, COL_TILE);
     tft.drawRoundRect(x, y, w, h, 3, COL_TILE_EDGE);
     char l[2] = { '?', 0 };
@@ -948,6 +989,9 @@ static void draw_big_row(int pos, int top, bool sel) {
     TFT_eSPI &tft = a8_tft();
     const int y = BIG_LIST_Y + (pos - top) * BIG_ROW_H;
     const uint16_t bg = sel ? COL_CARD : COL_BG;
+#ifdef A8_COVERS
+    cover_drop(y, y + BIG_ROW_H);
+#endif
     tft.fillRect(0, y, PANEL_W, BIG_ROW_H, bg);
     if (sel) {
         tft.drawFastHLine(0, y, PANEL_W, COL_CARD_EDGE);
@@ -982,6 +1026,9 @@ static void draw_big_row(int pos, int top, bool sel) {
 /* 3 cards: the one before (dimmed, small), the one picked, the one after */
 static void draw_small_card(int y, int pos) {
     TFT_eSPI &tft = a8_tft();
+#ifdef A8_COVERS
+    cover_drop(y, y + 36);
+#endif
     tft.fillRect(0, y, PANEL_W, 36, COL_BG);
     if (pos < 0 || pos >= view_n()) return;
     const int idx = view_at(pos);
@@ -1002,6 +1049,9 @@ static void draw_cards(int sel) {
     draw_small_card(BIG_LIST_Y, sel - 1);
     /* the one picked */
     const int y = BIG_LIST_Y + 38, h = 104;
+#ifdef A8_COVERS
+    cover_drop(y - 2, y + h + 2);
+#endif
     tft.fillRect(0, y - 2, PANEL_W, h + 4, COL_BG);
     if (sel < view_n() && view_at(sel) < found) {
         const int idx = view_at(sel), t = game_type(idx);
@@ -1010,6 +1060,9 @@ static void draw_cards(int sel) {
         /* the tile: its controller, large (a cover later) */
         tft.fillRoundRect(12, y + 7, 68, h - 14, 4, COL_TILE);
         tft.drawRoundRect(12, y + 7, 68, h - 14, 4, COL_TILE_EDGE);
+#ifdef A8_COVERS
+        if (!cover_tile(idx, A8_COVER_CARD, 12, y + 7))   /* (its cover, 68 x 90, over the tile) */
+#endif
         icon_type(46, y + h / 2, t, COL_TILE, 3);
         const int x = 90, w = PANEL_W - 12 - 8 - x;
         a8_uf_print_fit(A8_UF_TITLE, x, y + 20, w, games[idx].name, COL_TEXT, COL_CARD);
@@ -1140,6 +1193,9 @@ static void draw_counter(int sel) {
 
 static void draw_empty(void);
 static void draw_list(int top, int sel) {
+#ifdef A8_COVERS
+    cover_n = 0;                                   /* (all drawn again: they ask again) */
+#endif
 #ifdef A8_UI_FONTS
     if (cards()) draw_cards(sel);
     else {
@@ -1305,7 +1361,139 @@ const char *a8_menu_auto(const char *want, int *index) {
 }
 #endif
 
-const char *a8_menu_pick(void) {
+#ifdef A8_COVERS
+/* The covers being converted (at start-up: a8_covers_prepare) */
+/* Settings > Process covers: its progress - the cover made last, large,
+ * kept on screen while the next one is made, and the next one's name
+ * (2026-12-19: it was drawn once, then the empty tile again at the next one's
+ * start); false: a button pressed, stop */
+static bool covers_progress(int done, int total, const char *name, const uint8_t *pic) {
+    TFT_eSPI &tft = a8_tft();
+    static char last[64];
+    if (!total) {                                  /* (the start: the screen anew) */
+        tft.fillScreen(TFT_BLACK);                 /* (the canvas whole again: shown) */
+        tft.fillRoundRect(91, 23, 138, 182, 4, COL_TILE);
+        last[0] = 0;
+    }
+    char l1[48];
+    tft.fillRect(0, 0, 320, 22, TFT_BLACK);
+    if (total) snprintf(l1, sizeof l1, "Processing covers %d / %d", done < total ? done + 1 : total, total);
+    else snprintf(l1, sizeof l1, "Finding the games...");
+    a8_uf_print_centre(A8_UF_TITLE, 160, 16, l1, COL_TITLE_PROGRESS, TFT_BLACK);
+    if (pic) {                                     /* (just made: shown until the next one is) */
+        a8_cover_show(pic, 92, 24, 2);             /* (136 x 180) */
+        snprintf(last, sizeof last, "%s", name);
+        return !(a8_input_menu() & (A8M_OK | A8M_BACK | A8M_GREEN));
+    }
+    tft.fillRect(0, 206, 320, 34, TFT_BLACK);
+    if (last[0]) a8_uf_print_fit(A8_UF_SMALL, 8, 219, 304, last, 0xBDF7, TFT_BLACK);   /* (the one shown) */
+    if (name[0]) {
+        char nm[80];
+        snprintf(nm, sizeof nm, "Now: %s", name);
+        a8_uf_print_fit(A8_UF_SMALL, 8, 234, 200, nm, COL_HINT, TFT_BLACK);
+    }
+    a8_uf_print_right(A8_UF_SMALL, 312, 234, "FIRE / Red: stop", COL_HINT, TFT_BLACK);
+    a8_uf_end();
+    return !(a8_input_menu() & (A8M_OK | A8M_BACK | A8M_GREEN));
+}
+#endif
+
+#ifdef A8_COVERS
+/* (Process covers: the list's games, by their paths) */
+static const char *game_path(int i) { return games[i].path; }
+
+/* Settings > Process covers, first: how many games have a cover, where
+ * covers go, and Process / Back (2026-12-19) - true: Process */
+static bool covers_landing(void) {
+    /* (by console folder - the game path's first: games, covers, missing) */
+    struct Row { char name[20]; int n, covers; bool folder; } rows[6];   /* (n: not "games" - the XL's list macro) */
+    int nrows = 0, have = 0;
+    for (int i = 0; i < found; i++) {
+        const char *p = games[i].path[0] == '/' ? games[i].path + 1 : games[i].path, *sl = strchr(p, '/');
+        char top[20];
+        snprintf(top, sizeof top, "%.*s", sl ? (int)(sl - p) : 0, p);
+        if (!top[0]) snprintf(top, sizeof top, "(root)");
+        int r = 0;
+        while (r < nrows && strcmp(rows[r].name, top)) r++;
+        if (r == nrows) {
+            if (nrows == 6) r = 5;                 /* (more: counted in the last) */
+            else { snprintf(rows[nrows].name, sizeof rows[0].name, "%s", top); rows[nrows].n = rows[nrows].covers = 0; nrows++; }
+        }
+        const bool c = a8_cover_find(games[i].path, games[i].name) >= 0;
+        rows[r].n++;
+        rows[r].covers += c;
+        have += c;
+    }
+    const int bad = a8_covers_unreadable();
+    TFT_eSPI &tft = a8_tft();
+    tft.fillScreen(TFT_BLACK);                     /* (the canvas whole again: shown) */
+    a8_uf_print_centre(A8_UF_TITLE, 160, 22, "Covers", COL_TITLE_PROGRESS, TFT_BLACK);
+    static const int CX[4] = { 40, 196, 240, 284 };  /* (the name; then right-aligned numbers) */
+    auto line = [&](int y, const char *a, int g, int c, uint16_t fg, int f) {
+        char n[12];
+        a8_uf_print_fit(f, CX[0], y, CX[1] - 50 - CX[0], a, fg, TFT_BLACK);
+        snprintf(n, sizeof n, "%d", g);     a8_uf_print_right(f, CX[1], y, n, fg, TFT_BLACK);
+        snprintf(n, sizeof n, "%d", c);     a8_uf_print_right(f, CX[2], y, n, c ? TFT_GREEN : fg, TFT_BLACK);
+        snprintf(n, sizeof n, "%d", g - c); a8_uf_print_right(f, CX[3], y, n, g - c ? TFT_ORANGE : fg, TFT_BLACK);
+    };
+    int y = 46;
+    a8_uf_print(A8_UF_SMALL, CX[0], y, "Console folder", COL_HINT, TFT_BLACK);
+    a8_uf_print_right(A8_UF_SMALL, CX[1], y, "Games", COL_HINT, TFT_BLACK);
+    a8_uf_print_right(A8_UF_SMALL, CX[2], y, "Covers", COL_HINT, TFT_BLACK);
+    a8_uf_print_right(A8_UF_SMALL, CX[3], y, "Missing", COL_HINT, TFT_BLACK);
+    tft.drawFastHLine(CX[0], y + 4, CX[3] - CX[0], COL_DIM_EDGE);
+    for (int r = 0; r < nrows; r++) {
+        y += 15;
+        rows[r].folder = a8_covers_folder(rows[r].name);
+        if (rows[r].folder || rows[r].covers) { line(y, rows[r].name, rows[r].n, rows[r].covers, TFT_WHITE, A8_UF_BODY); continue; }
+        char n[12];                                /* (nothing to look in: said so - 2026-12-19, Atari800 had none) */
+        a8_uf_print_fit(A8_UF_BODY, CX[0], y, CX[1] - 50 - CX[0], rows[r].name, TFT_WHITE, TFT_BLACK);
+        snprintf(n, sizeof n, "%d", rows[r].n);
+        a8_uf_print_right(A8_UF_BODY, CX[1], y, n, TFT_WHITE, TFT_BLACK);
+        a8_uf_print_right(A8_UF_SMALL, CX[3], y, "no images/covers folder", TFT_ORANGE, TFT_BLACK);
+    }
+    tft.drawFastHLine(CX[0], y + 5, CX[3] - CX[0], COL_DIM_EDGE);
+    y += 17;
+    line(y, "All", found, have, TFT_WHITE, A8_UF_LABEL);
+    char l[64];
+    if (bad) {
+        snprintf(l, sizeof l, "%d covers could not be read (progressive JPEG?)", bad);
+        a8_uf_print_centre(A8_UF_SMALL, 160, 150, l, TFT_ORANGE, TFT_BLACK);
+    }
+    a8_uf_print_centre(A8_UF_SMALL, 160, 164, "/<console>/images/covers/<game>.cover.png or .jpg", COL_HINT, TFT_BLACK);
+    a8_uf_print_centre(A8_UF_SMALL, 160, 230, "< >: pick    FIRE: OK    Red / MENU: back", COL_HINT, TFT_BLACK);
+    int pick = 0;                                  /* 0 Process, 1 Back */
+    auto buttons = [&]() {
+        const char *const label[2] = { "Process covers", "Back" };
+        for (int k = 0; k < 2; k++) {
+            const int x = k ? 182 : 46, w = k ? 92 : 124, y = 180, h = 26;
+            const bool on = k == pick;
+            tft.fillRoundRect(x, y, w, h, 5, on ? COL_CARD : TFT_BLACK);
+            tft.drawRoundRect(x, y, w, h, 5, on ? COL_CARD_EDGE : COL_DIM_EDGE);
+            a8_uf_print_centre(A8_UF_LABEL, x + w / 2, y + 17, label[k], on ? TFT_WHITE : COL_HINT, on ? COL_CARD : TFT_BLACK);
+        }
+        a8_uf_end();
+    };
+    buttons();
+    uint8_t prev = 0xFF;                           /* (the press that opened it: not one here) */
+    for (;;) {
+        const uint8_t b = a8_input_menu();
+        const uint8_t pressed = b & ~prev;
+        prev = b;
+        if (pressed & (A8M_LEFT | A8M_RIGHT)) { pick ^= 1; buttons(); }
+        if (pressed & (A8M_OK | A8M_BACK | A8M_GREEN)) {   /* (Red: back too) */
+            const bool go = (pressed & A8M_OK) && pick == 0;
+            while (a8_input_menu() & (A8M_OK | A8M_BACK | A8M_GREEN)) delay(10);
+            return go;
+        }
+        delay(10);
+    }
+}
+#endif
+
+/* The game list made (at start-up; again after Process covers, which uses
+ * its place), then the Settings and ROM drive rows */
+static void build_list(void) {
     game_count = 0;
     const unsigned long t0 = millis();
     romfs_list(add_game, nullptr);
@@ -1322,19 +1510,26 @@ const char *a8_menu_pick(void) {
         games[i].info = a8_settings_path_info(games[i].path);
         games[i].db = 0xFF;
     }
-    menu_standalone = (watchdog_hw->scratch[HANDOFF_SCRATCH_HOST] & 0xFFFF0000u) != HANDOFF_HOST_QUAD_TAG;
-    int settings_row = game_count;
     Game &settings = games[game_count++];
     settings.path[0] = 0;
     settings.kind[0] = 0;
     settings.fav = false;
     strcpy(settings.name, "Settings");
-    int drive_row = game_count;
     Game &drive = games[game_count++];
     drive.path[0] = 0;
     drive.kind[0] = 0;
     drive.fav = false;
     strcpy(drive.name, "ROM Drive (USB)");
+}
+
+const char *a8_menu_pick(void) {
+#ifdef A8_COVERS
+    a8_covers_load();                              /* (the covers made before: Settings > Process covers makes them) */
+    a8_covers_forget();
+#endif
+    build_list();
+    menu_standalone = (watchdog_hw->scratch[HANDOFF_SCRATCH_HOST] & 0xFFFF0000u) != HANDOFF_HOST_QUAD_TAG;
+    int settings_row = found, drive_row = found + 1;
 
     set_n = a8_settings_tab_rows();
     set_edit = false;
@@ -1427,7 +1622,12 @@ const char *a8_menu_pick(void) {
         {   /* (nothing pressed for 150 ms: a 2600 game's controller looked up) */
             static uint32_t busy_at = 0;
             if (raw || pressed) busy_at = now;
-            else if (now - busy_at > 150 && tab != TAB_SYS) db_lookup_next(top, sel);
+            else if (now - busy_at > 150 && tab != TAB_SYS) {
+#ifdef A8_COVERS
+                if (!cover_next())                 /* (the covers on screen first) */
+#endif
+                db_lookup_next(top, sel);
+            }
         }
 #endif
 
@@ -1611,6 +1811,24 @@ const char *a8_menu_pick(void) {
                         draw_frame();
                         draw_list(top, sel);
                     }
+#ifdef A8_COVERS
+                    else if (r == 3) {                  /* Process covers: its page, until Back */
+                        while (covers_landing()) {      /* (the covers made in the list's place - made again after) */
+                            pico_audio_menu_music_set(0);   /* (paused: it stuttered as the covers were made) */
+                            a8_covers_process(covers_progress, found, game_path);
+                            pico_audio_menu_music_set(a8_settings_menu_music());
+                            while (a8_input_menu() & (A8M_OK | A8M_BACK | A8M_GREEN)) delay(10);   /* (a stop's press: not the page's) */
+                            a8_covers_forget();
+                            build_list();
+                            settings_row = found;
+                            drive_row = found + 1;
+                        }
+                        count_tabs();
+                        tab_fix();
+                        draw_frame();
+                        draw_list(top, sel);
+                    }
+#endif
                     prev = 0xFF;
                     lr_was = A8M_LEFT | A8M_RIGHT;
                     yellow_was = true;

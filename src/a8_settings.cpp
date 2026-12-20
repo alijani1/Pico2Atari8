@@ -45,6 +45,7 @@
 #include "a8_ble.h"                      /* Players > Bluetooth pads (A8_BLE) */
 #ifdef PICO_XL
 #include "xl_board.h"                    /* Yellow at start: the default screen mode */
+#include "a8_covers.h"                    /* Process covers (A8_COVERS) */
 #endif
 
 static const uint32_t MAGIC = 0x53384133u;    /* "3A8S" (2: no paddles; 1: keyboard was a yes/no) */
@@ -260,7 +261,8 @@ static void save(void);
 static bool bt_multi = true;
 static bool menu_music = true;                       /* Settings > Menu music */
 static uint8_t list_style = A8_LIST_ROWS;            /* Settings > List style (a8_settings.h) */
-int a8_settings_list_style(void) { return list_style; }                         /* Two-pad BT devices: both (a8_settings.h) */
+int a8_settings_list_style(void) { return list_style; }
+bool a8_settings_menu_music(void) { return menu_music; }                         /* Two-pad BT devices: both (a8_settings.h) */
 bool a8_settings_bt_multi(void) { return bt_multi; }
 void a8_settings_set_bt_multi(bool on) {
     if (on == bt_multi) return;
@@ -783,7 +785,7 @@ void a8_settings_save_game(void) {
 
 /* The rows, in the order shown; which there are depends on the device. */
 enum { ROW_KEYBOARD, ROW_FPS, ROW_VOLUME, ROW_MACHINE, ROW_TV, ROW_PADDLES, ROW_SCALE, ROW_TEST, ROW_BACK,
-       ROW_SOUND, ROW_SCREEN, ROW_GAMESCR, ROW_PLAYERS, ROW_CONTROLLERS, ROW_MUSIC, ROW_LISTSTYLE };
+       ROW_SOUND, ROW_SCREEN, ROW_GAMESCR, ROW_PLAYERS, ROW_CONTROLLERS, ROW_MUSIC, ROW_LISTSTYLE, ROW_COVERS };
 #if defined(PICO_XL)
 /* (the Fruit Jam's, and Paddle sensitivity: the XL has paddle ports) */
 /* (Players, 2026-12-18: which player each controller is - its own page) */
@@ -819,13 +821,13 @@ static const int ROWS = sizeof(ROW_LIST) / sizeof(ROW_LIST[0]);
  * short enough to leave room for the value (26 characters a row). */
 static const char *const NAMES[] = { "Keyboard", "FPS display", "Volume", "Machine", "TV system",
                                      "Paddles", "Scale", "Controller test", "Back", "Sound", "Screen", "Game scr.",
-                                     "Players", "Controllers", "Music", "List" };
+                                     "Players", "Controllers", "Music", "List", "Covers" };
 static const int ROW_H = 10, LIST_Y = 10, SHOWN = 7, PANEL_W = 160, FONT = 1, TEXT_X = 2;
 #else
 static const char *const NAMES[] = { "Onscreen keyboard", "FPS display", "Volume", "Default machine", "TV system",
                                      "Paddle sensitivity", "Scale", "Controller test", "Back",
                                      "Sound output", "Screen mode", "Game screen", "Player gamepad assignment",
-                                     "Controllers", "Menu music", "List style" };
+                                     "Controllers", "Menu music", "List style", "Process covers" };
 #if defined(PICO_XL)
 /* (13 rows from 28, 15 px: to 223, the footer under them; 12 of 16 px from 32 until Players) */
 /* (14 rows of 14 px with Menu music: to 224, the footer to 240) */
@@ -863,6 +865,7 @@ static void value_text(int row, char *buf, size_t cap) {
     case ROW_GAMESCR:  snprintf(buf, cap, "%s", GAMESCR_NAMES[a8_settings.game_screen]); break;
     case ROW_MUSIC:    snprintf(buf, cap, "%s", menu_music ? "On" : "Off"); break;
     case ROW_LISTSTYLE: snprintf(buf, cap, "%s", list_style == A8_LIST_CARDS ? "3 cards" : "5 rows"); break;
+    case ROW_COVERS:   snprintf(buf, cap, "%s", ""); break;
     case ROW_PLAYERS: {                      /* "as it comes", or "Custom" */
         bool same = true;
         for (int i = 0; i < A8_SRCS; i++) same = same && a8_settings_player(i) == a8_settings_player_default(i);
@@ -1440,9 +1443,13 @@ static void tab_init(void) {
         /* (List style: the gear tab's only - the Settings screen's rows fill it) */
         if (ROW_LIST[i] == ROW_MUSIC && tab_n < 24) tab_list[tab_n++] = ROW_LISTSTYLE;
 #endif
+#ifdef A8_COVERS
+        /* (Process covers, 2026-12-19: the console folders' covers - a8_covers.h) */
+        if (ROW_LIST[i] == ROW_MUSIC && tab_n < 24) tab_list[tab_n++] = ROW_COVERS;
+#endif
     }
 }
-static bool tab_page(int row) { return row == ROW_PLAYERS || row == ROW_TEST || row == ROW_CONTROLLERS; }
+static bool tab_page(int row) { return row == ROW_PLAYERS || row == ROW_TEST || row == ROW_CONTROLLERS || row == ROW_COVERS; }
 int a8_settings_tab_rows(void) { tab_init(); return tab_n; }
 
 void a8_settings_tab_draw_row(int i, int x, int y, int w, int h, int font, bool sel, bool editing) {
@@ -1489,6 +1496,7 @@ int a8_settings_tab_ok(int i) {
         return 1;
     }
     while (a8_input_menu() & A8M_OK) delay(10);
+    if (row == ROW_COVERS) return 3;               /* (the game list's to do: it's made again after) */
     if (row == ROW_PLAYERS) {
         int8_t was[A8_SRCS];
         bool changed = false;

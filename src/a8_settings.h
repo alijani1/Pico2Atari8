@@ -106,6 +106,8 @@ bool a8_settings_bt_multi(void);
  * picked (large), the one after (1). Saved with the settings. */
 enum { A8_LIST_ROWS = 0, A8_LIST_CARDS = 1 };
 int a8_settings_list_style(void);
+/* Settings > Menu music: on (Process covers pauses it, a8_menu.cpp) */
+bool a8_settings_menu_music(void);
 void a8_settings_set_bt_multi(bool on);
 int  a8_settings_player_of(int src);              /* this game's: its preset applied */
 int  a8_settings_game_players(void);              /* A8_PLAYERS_* */
@@ -120,7 +122,8 @@ void a8_settings_controllers_screen(void);        /* Settings > Controllers: pai
  * test) opens it. LEFT / RIGHT otherwise: the tabs. */
 int  a8_settings_tab_rows(void);
 void a8_settings_tab_draw_row(int i, int x, int y, int w, int h, int font, bool sel, bool editing);
-int  a8_settings_tab_ok(int i);                   /* 1: a value to change now; 2: a page was open (redraw) */
+int  a8_settings_tab_ok(int i);                   /* 1: a value to change now; 2: a page was open (redraw);
+                                                   * 3: Process covers - the game list's to do (a8_menu.cpp) */
 void a8_settings_tab_change(int i, int dir);
 void a8_settings_tab_done(int i, bool fire);      /* editing ended (FIRE: Screen mode tries the one picked) */
 const char *a8_settings_tab_hint(int i, bool editing);

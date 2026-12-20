@@ -531,7 +531,9 @@ static bool sd_list_dir(const char *dir, int depth, bool atari, romfs_list_cb cb
         if (is_dir) {
             /* (decided before e's close: nm is e's, freed with it) */
             const bool named = sd_atari_named(nm);
-            const bool in = depth < SD_LIST_DEPTH && (named || sd_holder_dir(nm));
+            /* (a console folder's images - its screenshots, images/covers its
+             * covers, a8_covers.h: not walked, 2026-12-19 - thousands of files) */
+            const bool in = depth < SD_LIST_DEPTH && (named || sd_holder_dir(nm)) && strcasecmp(nm, "images");
             e.close();
             if (in) more = sd_list_dir(path, depth + 1, atari || named, cb, ctx);
         } else if (!atari) {

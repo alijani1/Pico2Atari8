@@ -638,7 +638,15 @@ static int16_t usb_paddle(int n) {
  * wheel once its X moved by a few steps (not a joystick's jump to an end);
  * then, in a driving game, its X is not stick directions (past 30 % it held
  * LEFT / RIGHT, and the car spun). */
-struct WheelPad { bool have = false, seen = false; int32_t last = 0; };
+/* (A trak-ball in its port - Game Settings > Thumbstick: Trak-ball, 2026-12-19:
+ * X and Y both counts, the same way; their changes the ball's steps, summed
+ * for the player whose port has the trak-ball - trak_read gives them out a
+ * frame at a time. They were read as a stick's push until now: the ball
+ * only drifted, by how far its counts were from the middle.) */
+struct WheelPad { bool have = false, seen = false; int32_t last = 0, last_y = 0; };
+static int32_t trak_counts_x = 0, trak_counts_y = 0;   /* (not yet given out; + = right / down) */
+static bool trak_from_counts = false;        /* (a pad's counts this frame: its X / Y not a stick's push) */
+static int trak_player = 0;                  /* (the player trak_read reads: the unit's own - set each frame) */
 static WheelPad wheel_pad[USB_PADS_MAX];
 static bool wheel_steers[USB_PADS_MAX];      /* its X is the wheel now: no stick directions */
 static int wheel_clicks[4];                  /* per player, not yet played out (+ = X up) */
@@ -668,29 +676,48 @@ static void wheel_poll(int n, int player) {
     WheelPad &w = wheel_pad[n];
     if (!usb_wheel(n)) { w = WheelPad(); wheel_steers[n] = false; return; }
     const bool driving = player >= 0 && player < 4 && vcs_port_driving(player);
-    int32_t v, lo, hi;
-    usb_pads_axis_raw(n, 0, &v, &lo, &hi);
-    const int32_t span = hi - lo + 1;
-    if (span < 2) return;
+    /* (a trak-ball game, not the 2600's: the player whose stick trak_read reads) */
+    const bool trak = !driving && a8_settings_game_trak() && player == trak_player;
     /* in the adapter's own steps, -127 .. 127: the BT bridge's axes are 16
      * bits, the adapter's value * 256 (a click was 256 counts here, and all
      * were taken for a joystick's jumps - no steering, 2026-12-19) */
-    const int32_t a = (int32_t)((v * 256 + (v >= 0 ? span / 2 : -span / 2)) / span);
-    if (w.have) {
-        int32_t d = a - w.last;
+    auto steps = [n](int axis, int32_t *a) -> bool {
+        int32_t v, lo, hi;
+        usb_pads_axis_raw(n, axis, &v, &lo, &hi);
+        const int32_t span = hi - lo + 1;
+        if (span < 2) return false;
+        *a = (int32_t)((v * 256 + (v >= 0 ? span / 2 : -span / 2)) / span);
+        return true;
+    };
+    auto moved = [](int32_t a, int32_t last) -> int32_t {
+        int32_t d = a - last;
         if (d > 127) d -= 255;                   /* (Circular: past an end to the other, -127 .. 127) */
         else if (d < -127) d += 255;
-        if (d != 0 && d >= -WHEEL_STEP_MAX && d <= WHEEL_STEP_MAX) {
+        return d >= -WHEEL_STEP_MAX && d <= WHEEL_STEP_MAX ? d : 0;   /* (more: a joystick's jump) */
+    };
+    int32_t a, ay = 0;
+    if (!steps(0, &a)) return;
+    const bool has_y = steps(1, &ay);
+    if (w.have) {
+        const int32_t d = moved(a, w.last), dy = has_y ? moved(ay, w.last_y) : 0;
+        if (d != 0) {
             w.seen = true;
             if (driving) {
                 int c = wheel_clicks[player] + (int)d;
                 wheel_clicks[player] = c > WHEEL_QUEUE_MAX ? WHEEL_QUEUE_MAX : c < -WHEEL_QUEUE_MAX ? -WHEEL_QUEUE_MAX : c;
             }
         }
+        if (dy != 0 && trak) w.seen = true;
+        if (trak && w.seen) {
+            trak_counts_x += d;
+            trak_counts_y += dy;
+        }
     }
     w.last = a;
+    w.last_y = ay;
     w.have = true;
-    wheel_steers[n] = w.seen && driving;
+    wheel_steers[n] = w.seen && (driving || trak);
+    if (trak && w.seen) trak_from_counts = true;
 }
 
 static uint8_t usb_stick_dirs(int n) {
@@ -907,7 +934,21 @@ static void trak_read(a8_input_t &in, uint8_t dirs) {
     int dx = trak_speed(px), dy = trak_speed(py);
 #ifdef A8_USB_HOST
     int16_t ux, uy;
-    if (!usb1_apart && usb_pots(0, &ux, &uy)) { dx += trak_speed(ux); dy += trak_speed(uy); }   /* pad 1's analog stick */
+    if (!usb1_apart && !usb_wheel(0) && usb_pots(0, &ux, &uy)) { dx += trak_speed(ux); dy += trak_speed(uy); }   /* pad 1's analog stick */
+    /* a trak-ball's counts (wheel_poll): a count a step of the core's -
+     * (delta * 3) >> 1 units a frame, 16 a step (input.c, mouse speed 3);
+     * what doesn't come out even carried to the next frame */
+    if (trak_from_counts) {
+        static int32_t owe_x = 0, owe_y = 0;     /* (units) */
+        owe_x += trak_counts_x * 16;
+        owe_y += trak_counts_y * 16;
+        trak_counts_x = trak_counts_y = 0;
+        const int32_t cx = owe_x * 2 / 3, cy = owe_y * 2 / 3;
+        owe_x -= (cx * 3) >> 1;
+        owe_y -= (cy * 3) >> 1;
+        dx += cx;
+        dy += cy;
+    }
 #endif
     if (!dx) dx = (dirs & A8_LEFT) ? -TRAK_DIGITAL : (dirs & A8_RIGHT) ? TRAK_DIGITAL : 0;
     if (!dy) dy = (dirs & A8_UP) ? -TRAK_DIGITAL : (dirs & A8_DOWN) ? TRAK_DIGITAL : 0;
@@ -1055,6 +1096,8 @@ bool a8_input_frame(void) {
 #ifdef A8_USB_HOST
     usb1_apart = pu[0] != pb;
     /* a wheel's clicks, to its player's driving controller (wheel_poll) */
+    trak_from_counts = false;
+    trak_player = pb;
     for (int pad = 0; pad < USB_PADS_MAX; pad++) wheel_poll(pad, (pad == 0 && !usb1_apart) ? pb : pu[pad]);
 #endif
     in.key = -1;
