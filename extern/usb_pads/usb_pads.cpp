@@ -280,6 +280,14 @@ static void usb_pad_report(UsbPad &p, uint8_t const *r, uint16_t len) {
  * which doesn't include that header, defines them and calls these.) */
 extern "C" void usb_pads_hid_mount(uint8_t dev, uint8_t idx, uint8_t const *desc, uint16_t desc_len) {
     uint8_t proto = tuh_hid_interface_protocol(dev, idx);
+#if defined(PICO_XL) && XL_DEBUG_UART
+    {   /* (each HID interface as it comes - USB 1's Y jumped to its ends as
+         * USB 2's trak-ball moved, 2026-12-19: what else the device has) */
+        uint16_t v = 0, q = 0;
+        tuh_vid_pid_get(dev, &v, &q);
+        xl_dbg("[usb] dev %u %04x:%04x interface %u: protocol %u, %u-byte report descriptor\r\n", dev, v, q, idx, proto, desc_len);
+    }
+#endif
     if (proto == HID_ITF_PROTOCOL_KEYBOARD) {
         usb_kbd_addr = dev;
         usb_kbd_on = true;
@@ -347,7 +355,23 @@ extern "C" void tuh_hid_report_received_cb(uint8_t dev, uint8_t idx, uint8_t con
                 continue;
             }
             p.failing_since = 0;
+#if defined(PICO_XL) && XL_DEBUG_UART
+            {   /* (a report whose Y jumps over a quarter of its range: where it came from, what it held) */
+                const int32_t before = p.ay;
+                usb_pad_report(p, r, len);
+                const int32_t span = p.lay.y.lmax - p.lay.y.lmin, jump = p.ay - before;
+                if (span > 0 && (jump > span / 4 || jump < -span / 4)) {   /* (a quarter: the middle to an end is just half) */
+                    char hex[3 * 16 + 1];
+                    int k = 0;
+                    for (uint16_t i = 0; i < len && i < 16; i++) k += snprintf(hex + k, sizeof hex - k, "%02x ", r[i]);
+                    hex[k] = 0;
+                    xl_dbg("[usb] pad %d (dev %u interface %u): Y %ld -> %ld, %u bytes: %s\r\n", (int)(&p - usb_pads) + 1,
+                           dev, idx, (long)before, (long)p.ay, len, hex);
+                }
+            }
+#else
             usb_pad_report(p, r, len);
+#endif
         }
     }
     tuh_hid_receive_report(dev, idx);
